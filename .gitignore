@@ -1,1 +1,7 @@
 requirements.md
+
+# builds
+build/
+
+# ide
+.vscode/
