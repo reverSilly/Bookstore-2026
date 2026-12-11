@@ -1,0 +1,12 @@
+Language: Cpp
+BasedOnStyle: LLVM
+BreakBeforeBraces: Allman
+UseTab: Always
+IndentWidth: 4
+TabWidth: 4
+PointerAlignment: Right
+SpaceBeforeParens: Never
+ColumnLimit: 100
+AccessModifierOffset: -4
+AllowShortFunctionsOnASingleLine: Empty
+AllowShortIfStatementsOnASingleLine: false
