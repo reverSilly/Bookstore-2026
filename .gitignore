@@ -5,3 +5,6 @@ build/
 
 # ide
 .vscode/
+
+#tests
+tests/
