@@ -287,7 +287,7 @@ struct FileHashMultiMap
 
 	Iterator begin()
 	{
-		Iterator res{.parent = this};
+		Iterator res{.parent = this, .bucketi = -1};
 		res.proceed();
 		return res;
 	}
