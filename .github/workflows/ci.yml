@@ -1,0 +1,43 @@
+name: CI
+
+on:
+  push:
+    branches: [main, dev]
+  pull_request:
+    branches: [main, dev]
+
+jobs:
+  unit-tests:
+    name: Unit Tests (ASan + UBSan)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure
+        run: >
+          cmake -B build-test
+          -DCMAKE_BUILD_TYPE=Debug
+          -DBOOKSTORE_ENABLE_TESTS=ON
+          -DBOOKSTORE_ENABLE_SANITIZERS=ON
+
+      - name: Build
+        run: cmake --build build-test --parallel
+
+      - name: Test
+        run: ctest --test-dir build-test --output-on-failure
+
+  oj-build:
+    name: OJ Release Build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure (OJ default)
+        run: cmake -B build-release
+
+      - name: Build
+        run: cmake --build build-release --parallel
+
+      - name: Verify executable
+        run: test -x build-release/code
+      # 后续接入冒烟测试 / system test 时，可在此步后直接运行 build-release/code
