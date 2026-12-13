@@ -11,14 +11,14 @@ option(BOOKSTORE_ENABLE_SANITIZERS "Enable ASan and UBSan" OFF)
 
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-add_library(bookstore_core INTERFACE)
-target_compile_features(bookstore_core INTERFACE cxx_std_20)
-target_include_directories(bookstore_core INTERFACE include)
-target_compile_options(bookstore_core INTERFACE -Wall -Wextra)
+add_library(bookstore_core STATIC src/projection/AccountProjection.cpp)
+target_compile_features(bookstore_core PUBLIC cxx_std_20)
+target_include_directories(bookstore_core PUBLIC include)
+target_compile_options(bookstore_core PUBLIC -Wall -Wextra)
 
 if(BOOKSTORE_ENABLE_SANITIZERS)
-  target_compile_options(bookstore_core INTERFACE -fsanitize=address,undefined -fno-omit-frame-pointer -g)
-  target_link_options(bookstore_core INTERFACE -fsanitize=address,undefined)
+  target_compile_options(bookstore_core PUBLIC -fsanitize=address,undefined -fno-omit-frame-pointer -g)
+  target_link_options(bookstore_core PUBLIC -fsanitize=address,undefined)
 endif()
 
 if(BOOKSTORE_ENABLE_TESTS)
