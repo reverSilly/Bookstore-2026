@@ -1,4 +1,5 @@
 #include "doctest.h"
+#include "storage/FileHashMap.hpp"
 #include "storage/FileHashMultiMap.hpp"
 #include "storage/MemoryRiver.hpp"
 
@@ -13,12 +14,14 @@
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
 namespace
 {
 namespace fs = std::filesystem;
+using reverSilly::FileHashMap;
 using reverSilly::FileHashMultiMap;
 using reverSilly::MemoryRiver;
 
@@ -69,6 +72,14 @@ struct FixedKey
 	}
 
 	friend bool operator==(FixedKey const &, FixedKey const &) = default;
+};
+
+struct ConstantHash
+{
+	template <typename K> constexpr std::size_t operator()(K const &) const noexcept
+	{
+		return 0;
+	}
 };
 
 template <typename Map, typename K> std::vector<int> collect_key(Map &m, K const &k)
@@ -528,6 +539,237 @@ TEST_CASE("FileHashMultiMap: randomized differential test against std::map<int, 
 			auto got_all = collect_all(m);
 			CHECK(got_all.size() == exp_all.size());
 			CHECK(std::set<std::pair<int, int>>(got_all.begin(), got_all.end()) == exp_all);
+		}
+	}
+}
+
+// ============================================================================
+// FileHashMap tests
+// ============================================================================
+
+TEST_CASE("FileHashMap: insert, find, at, assign, insert_or_assign, erase, and clear")
+{
+	TempDir tmp("flat_basic");
+	using Map = FileHashMap<int, int, 17>;
+	Map m(tmp.path("flat.bin"));
+
+	CHECK(m.begin() == m.end());
+	CHECK(m.find(1) == m.end());
+	CHECK_THROWS_AS(m.at(1), std::out_of_range);
+	CHECK_FALSE(m.assign(1, 10));
+	CHECK_FALSE(m.erase(m.end()));
+
+	auto [ok1, it1] = m.insert(1, 100);
+	CHECK(ok1);
+	CHECK((*it1).k == 1);
+	CHECK((*it1).v == 100);
+	CHECK(m.at(1) == 100);
+
+	// insert on existing key does NOT overwrite
+	auto [ok_dup, it_dup] = m.insert(1, 999);
+	CHECK_FALSE(ok_dup);
+	CHECK((*it_dup).v == 100);
+	CHECK(m.at(1) == 100);
+
+	// assign updates existing key
+	CHECK(m.assign(1, 200));
+	CHECK(m.at(1) == 200);
+
+	// insert_or_assign updates existing (returns false) and inserts new (returns true)
+	auto [ins_existing, it_upd] = m.insert_or_assign(1, 300);
+	CHECK_FALSE(ins_existing);
+	CHECK((*it_upd).v == 300);
+	CHECK(m.at(1) == 300);
+
+	auto [ins_new, it_new] = m.insert_or_assign(2, 400);
+	CHECK(ins_new);
+	CHECK((*it_new).k == 2);
+	CHECK((*it_new).v == 400);
+
+	// erase via iterator
+	CHECK(m.erase(m.find(1)));
+	CHECK(m.find(1) == m.end());
+	CHECK_THROWS_AS(m.at(1), std::out_of_range);
+	CHECK(m.at(2) == 400);
+
+	// clear resets entire table
+	m.clear();
+	CHECK(m.begin() == m.end());
+	CHECK(m.find(2) == m.end());
+}
+
+TEST_CASE("FileHashMap: tombstone probe chain, duplicate-after-tombstone, and slot reuse")
+{
+	TempDir tmp("flat_tombstone");
+	// ConstantHash forces every key to start probing at slot 0
+	using Map = FileHashMap<int, int, 5, ConstantHash>;
+	Map m(tmp.path("tomb.bin"));
+
+	REQUIRE(m.insert(10, 100).first); // slot 0
+	REQUIRE(m.insert(20, 200).first); // slot 1
+	REQUIRE(m.insert(30, 300).first); // slot 2
+
+	// Delete head of probe chain (slot 0 -> Tombstone)
+	REQUIRE(m.erase(m.find(10)));
+	CHECK(m.find(10) == m.end());
+	// Keys behind the tombstone must still be reachable
+	CHECK(m.at(20) == 200);
+	CHECK(m.at(30) == 300);
+
+	// Regression: inserting an existing key sitting behind a tombstone must NOT duplicate it
+	CHECK_FALSE(m.insert(30, 999).first);
+	CHECK(m.at(30) == 300);
+
+	// insert_or_assign on key behind tombstone must update in place without duplicating
+	CHECK_FALSE(m.insert_or_assign(30, 333).first);
+	CHECK(m.at(30) == 333);
+
+	std::map<int, int> live;
+	for(auto it = m.begin(); it != m.end(); ++it)
+		live[(*it).k] = (*it).v;
+	CHECK(live == std::map<int, int>{{20, 200}, {30, 333}});
+
+	// Inserting a brand-new key reuses the first tombstone (slot 0)
+	auto [ok40, it40] = m.insert(40, 400);
+	CHECK(ok40);
+	CHECK(it40.i == 0);
+	CHECK(m.at(40) == 400);
+}
+
+TEST_CASE("FileHashMap: full table overflow and all-tombstone termination")
+{
+	TempDir tmp("flat_full");
+	using Map = FileHashMap<int, int, 5, ConstantHash>;
+	Map m(tmp.path("full.bin"));
+
+	for(int i = 0; i < 5; ++i)
+		CHECK(m.insert(i, i * 10).first);
+
+	// Table is full: lookup of missing key terminates cleanly; insert throws overflow_error
+	CHECK(m.find(999) == m.end());
+	CHECK_THROWS_AS(m.insert(999, 1), std::overflow_error);
+	CHECK_THROWS_AS(m.insert_or_assign(999, 1), std::overflow_error);
+	// Updating an existing key still works when full
+	CHECK(m.assign(2, 222));
+	CHECK(m.at(2) == 222);
+
+	// Erase all 5 entries -> table is 100% Tombstones, 0 Empty slots
+	for(int i = 0; i < 5; ++i)
+		CHECK(m.erase(m.find(i)));
+	CHECK(m.begin() == m.end());
+	CHECK(m.find(999) == m.end()); // must not infinite-loop
+
+	// Inserting into an all-tombstone table must succeed by reusing a tombstone
+	CHECK(m.insert(77, 777).first);
+	CHECK(m.at(77) == 777);
+}
+
+TEST_CASE("FileHashMap: persistence across reopen and incompatible Nbucket detection")
+{
+	TempDir tmp("flat_persist");
+	const auto file = tmp.path("persist.bin");
+
+	{
+		FileHashMap<FixedKey, std::int64_t, 31> m(file);
+		CHECK(m.insert(FixedKey::from("root"), 7).first);
+		CHECK(m.insert(FixedKey::from("alice"), 3).first);
+		CHECK(m.insert(FixedKey::from("bob"), 1).first);
+		CHECK(m.erase(m.find(FixedKey::from("alice"))));
+		m.flush();
+	}
+
+	{
+		FileHashMap<FixedKey, std::int64_t, 31> m(file);
+		CHECK(m.at(FixedKey::from("root")) == 7);
+		CHECK(m.at(FixedKey::from("bob")) == 1);
+		CHECK(m.find(FixedKey::from("alice")) == m.end());
+
+		int count = 0;
+		for(auto it = m.begin(); it != m.end(); ++it)
+			++count;
+		CHECK(count == 2);
+	}
+
+	// Opening the same file with a different Nbucket must throw invalid_argument
+	CHECK_THROWS_AS((void)FileHashMap<FixedKey, std::int64_t, 17>{file}, std::invalid_argument);
+}
+
+TEST_CASE("FileHashMap: randomized differential test against std::unordered_map<int, int>")
+{
+	TempDir tmp("flat_fuzz");
+	using Map = FileHashMap<int, int, 127>;
+	Map m(tmp.path("fuzz.bin"));
+
+	std::unordered_map<int, int> ref;
+	std::mt19937 rng(20261214);
+	std::uniform_int_distribution<int> key_dist(0, 79); // <= 80 / 127 (~0.63 load)
+	std::uniform_int_distribution<int> val_dist(-10000, 10000);
+	std::uniform_int_distribution<int> op_dist(0, 99);
+
+	for(int step = 0; step < 2000; ++step)
+	{
+		int op = op_dist(rng);
+		int k = key_dist(rng);
+		int v = val_dist(rng);
+
+		if(op < 30)
+		{
+			auto [got_ok, got_it] = m.insert(k, v);
+			auto [exp_it, exp_ok] = ref.emplace(k, v);
+			CHECK(got_ok == exp_ok);
+			CHECK((*got_it).v == exp_it->second);
+		}
+		else if(op < 55)
+		{
+			auto [got_ok, got_it] = m.insert_or_assign(k, v);
+			auto [exp_it, exp_ok] = ref.insert_or_assign(k, v);
+			CHECK(got_ok == exp_ok);
+			CHECK((*got_it).v == exp_it->second);
+		}
+		else if(op < 70)
+		{
+			bool got = m.assign(k, v);
+			bool exp = false;
+			if(auto it = ref.find(k); it != ref.end())
+			{
+				it->second = v;
+				exp = true;
+			}
+			CHECK(got == exp);
+		}
+		else if(op < 90)
+		{
+			auto it = m.find(k);
+			bool got = (it != m.end()) ? m.erase(it) : false;
+			bool exp = (ref.erase(k) > 0);
+			CHECK(got == exp);
+		}
+		else
+		{
+			auto it = m.find(k);
+			auto rit = ref.find(k);
+			if(rit == ref.end())
+			{
+				CHECK(it == m.end());
+				CHECK_THROWS_AS(m.at(k), std::out_of_range);
+			}
+			else
+			{
+				REQUIRE(it != m.end());
+				CHECK((*it).v == rit->second);
+				CHECK(m.at(k) == rit->second);
+			}
+		}
+
+		if(step % 250 == 249)
+		{
+			std::unordered_map<int, int> got_all;
+			for(auto it = m.begin(); it != m.end(); ++it)
+			{
+				auto [_, inserted] = got_all.emplace((*it).k, (*it).v);
+				CHECK(inserted); // no duplicate keys in table
+			}
+			CHECK(got_all == ref);
 		}
 	}
 }
