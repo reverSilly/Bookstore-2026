@@ -627,7 +627,8 @@ TEST_CASE("FileHashMap: tombstone probe chain, duplicate-after-tombstone, and sl
 	std::map<int, int> live;
 	for(auto it = m.begin(); it != m.end(); ++it)
 		live[(*it).k] = (*it).v;
-	CHECK(live == std::map<int, int>{{20, 200}, {30, 333}});
+	const std::map<int, int> expected_live{{20, 200}, {30, 333}};
+	CHECK(live == expected_live);
 
 	// Inserting a brand-new key reuses the first tombstone (slot 0)
 	auto [ok40, it40] = m.insert(40, 400);
@@ -691,7 +692,8 @@ TEST_CASE("FileHashMap: persistence across reopen and incompatible Nbucket detec
 	}
 
 	// Opening the same file with a different Nbucket must throw invalid_argument
-	CHECK_THROWS_AS((void)FileHashMap<FixedKey, std::int64_t, 17>{file}, std::invalid_argument);
+	using WrongMap = FileHashMap<FixedKey, std::int64_t, 17>;
+	CHECK_THROWS_AS((void)WrongMap{file}, std::invalid_argument);
 }
 
 TEST_CASE("FileHashMap: randomized differential test against std::unordered_map<int, int>")
