@@ -19,9 +19,7 @@ struct MemoryRiver
 	std::fstream file;
 	std::size_t size;
 
-	MemoryRiver(const std::filesystem::path &file_name)
-		: path{file_name},
-		  file(file_name, std::ios_base::in | std::ios_base::out | std::ios_base::binary)
+	MemoryRiver(const std::filesystem::path &file_name) : path{file_name}
 	{
 		open();
 		file.exceptions(std::ios_base::badbit | std::ios_base::failbit | std::ios_base::eofbit);
@@ -47,13 +45,17 @@ struct MemoryRiver
 
 	void open()
 	{
-		if(!file || !file.is_open())
+		if(!file.is_open())
 		{
-			file.clear();
-			file.close();
-			file.open(path, std::ios_base::out | std::ios_base::binary);
-			file.close();
 			file.open(path, std::ios_base::in | std::ios_base::out | std::ios_base::binary);
+			if(!file)
+			{
+				file.clear();
+				file.close();
+				file.open(path, std::ios_base::out | std::ios_base::binary);
+				file.close();
+				file.open(path, std::ios_base::in | std::ios_base::out | std::ios_base::binary);
+			}
 		}
 	}
 

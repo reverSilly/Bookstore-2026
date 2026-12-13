@@ -3,6 +3,7 @@
 #include "MemoryRiver.hpp"
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cstddef>
 #include <stdexcept>
 #include <string>
@@ -18,12 +19,12 @@ struct FileHashMultiMap
 	struct Key
 	{
 		K k;
-		int next_idx, val_idx;
+		int next_idx = -1, val_idx = -1;
 	};
 	struct alignas(4096) Block
 	{
 		constexpr static size_t cap = (4096 - 2 * sizeof(int)) / sizeof(V);
-		int len, next;
+		int len, next = -1;
 		std::array<V, cap> data;
 		V back() const
 		{
@@ -205,63 +206,65 @@ struct FileHashMultiMap
 
 	struct Iterator
 	{
-		Block cur;
+		Block b;
 		Key k;
 		FileHashMultiMap *parent;
 		int datai, bucketi;
 
-		void proceed()
+		void step()
 		{
-			if(datai == cur.len)
+			if(datai == b.len)
 			{
-				if(cur.next == -1)
+				if(b.next != -1)
 				{
-					if(k.next_idx == -1)
-					{
-						++bucketi;
-						if(bucketi == Nbucket)
-							*this = {};
-						else
-						{
-							if(int keyi = parent->bucket[bucketi]; keyi != -1)
-								k = parent->key[keyi];
-							else
-								k = {.val_idx = -1};
-							if(k.val_idx != -1)
-								cur = parent->block[k.val_idx];
-							else
-								cur = {};
-							datai = 0;
-						}
-					}
+					b = parent->block[b.next];
+					datai = 0;
+				}
+				else if(k.next_idx != -1)
+				{
+					k = parent->key[k.next_idx];
+					if(k.val_idx != -1)
+						b = parent->block[k.val_idx];
 					else
-					{
-						k = parent->key[k.next_idx];
-						if(k.val_idx != -1)
-							cur = parent->block[k.val_idx];
-						else
-							cur = {};
-						datai = 0;
-					}
+						b = {};
+					datai = 0;
 				}
 				else
 				{
-					cur = parent->block[cur.next];
-					datai = 0;
+					++bucketi;
+					if(bucketi == Nbucket)
+						*this = {};
+					else
+					{
+						if(int keyi = parent->bucket[bucketi]; keyi != -1)
+							k = parent->key[keyi];
+						else
+							k = {.val_idx = -1};
+						if(k.val_idx != -1)
+							b = parent->block[k.val_idx];
+						else
+							b = {};
+						datai = 0;
+					}
 				}
 			}
+		}
+
+		void proceed()
+		{
+			while(parent && datai >= b.len)
+				step();
 		}
 
 		Iterator &operator++()
 		{
 			++datai;
-			while(parent && datai >= cur.len)
-				proceed();
+			proceed();
 			return *this;
 		}
 		V operator*() const
 		{
-			return cur.data[datai];
+			return b.data[datai];
 		}
 		explicit operator bool() const
 		{
@@ -273,7 +276,11 @@ struct FileHashMultiMap
 	{
 		Key k = key[k_idx];
 		if(k.val_idx != -1)
-			return Iterator{block[k.val_idx], this, 0};
+			return Iterator{.cur = block[k.val_idx],
+							.k = key,
+							.parent = this,
+							.datai = 0,
+							.bucketi = hash(k.k) % Nbucket};
 		else
 			return Iterator{};
 	}
@@ -281,8 +288,7 @@ struct FileHashMultiMap
 	Iterator begin()
 	{
 		Iterator res{.parent = this};
-		while(res.parent && res.datai >= res.cur.len)
-			res.proceed();
+		res.proceed();
 		return res;
 	}
 
