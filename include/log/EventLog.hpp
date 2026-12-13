@@ -1,4 +1,5 @@
 #pragma once
+#include <cstddef>
 #include <schema/events.hpp>
 #include <storage/MemoryRiver.hpp>
 
@@ -8,10 +9,10 @@ struct EventLog
 {
 	MemoryRiver<Event> data;
 
-	void append(Event e)
+	std::size_t push_back(Event e)
 	{
 		e.id = size();
-		data.push_back(e);
+		return data.push_back(e);
 	}
 	void flush()
 	{
