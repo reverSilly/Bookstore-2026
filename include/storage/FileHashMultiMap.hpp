@@ -17,12 +17,13 @@ template <typename K, typename V, std::size_t Nbucket = 65537>
 	requires std::is_trivially_copyable_v<K> && std::is_trivially_copyable_v<V>
 struct FileHashMultiMap
 {
+	static constexpr std::uint32_t npos = ~std::uint32_t{0};
 	struct Key
 	{
 		K k;
 		std::uint32_t next_idx = npos, val_idx = npos;
+		friend bool operator==(Key const &, Key const &) = default;
 	};
-	static constexpr std::uint32_t npos = ~std::uint32_t{0};
 	struct alignas(4096) Block
 	{
 		constexpr static std::uint32_t cap = (4096 - 2 * sizeof(std::uint32_t)) / sizeof(V);
@@ -43,6 +44,12 @@ struct FileHashMultiMap
 		auto begin()
 		{
 			return data.begin();
+		}
+		friend bool operator==(Block const &a, Block const &b)
+		{
+			if(a.len != b.len || a.next != b.next)
+				return false;
+			return std::equal(a.begin(), a.end(), b.begin(), b.end());
 		}
 	};
 	static_assert(sizeof(Block) == 4096);
@@ -269,7 +276,20 @@ struct FileHashMultiMap
 		{
 			return parent;
 		}
-		friend bool operator==(Iterator const &, Iterator const &) = default;
+		friend bool operator==(Iterator const &a, Iterator const &b)
+		{
+			if(a.parent == nullptr && b.parent == nullptr)
+				return true;
+			if(a.parent != b.parent)
+				return false;
+			if(a.bucketi != b.bucketi)
+				return false;
+			if(a.k != b.k)
+				return false;
+			if(a.datai != b.datai)
+				return false;
+			return a.b == b.b;
+		}
 	};
 
 	Iterator find(std::uint32_t k_idx)
@@ -282,7 +302,7 @@ struct FileHashMultiMap
 							.k = k,
 							.parent = this,
 							.datai = 0,
-							.bucketi = hash(k.k) % Nbucket};
+							.bucketi = static_cast<std::uint32_t>(hash(k.k) % Nbucket)};
 		else
 			return end();
 	}
@@ -313,4 +333,5 @@ struct FileHashMultiMap
 		return hash;
 	}
 };
+template class FileHashMultiMap<int, int>;
 } // namespace reverSilly
