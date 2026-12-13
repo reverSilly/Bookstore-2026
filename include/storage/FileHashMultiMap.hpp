@@ -5,6 +5,7 @@
 #include <array>
 #include <bit>
 #include <cstddef>
+#include <cstdint>
 #include <stdexcept>
 #include <string>
 #include <type_traits>
@@ -19,12 +20,13 @@ struct FileHashMultiMap
 	struct Key
 	{
 		K k;
-		int next_idx = -1, val_idx = -1;
+		std::uint32_t next_idx = npos, val_idx = npos;
 	};
+	static constexpr std::uint32_t npos = ~std::uint32_t{0};
 	struct alignas(4096) Block
 	{
-		constexpr static size_t cap = (4096 - 2 * sizeof(int)) / sizeof(V);
-		int len, next = -1;
+		constexpr static std::uint32_t cap = (4096 - 2 * sizeof(std::uint32_t)) / sizeof(V);
+		std::uint32_t len = 0, next = npos;
 		std::array<V, cap> data;
 		V back() const
 		{
@@ -45,7 +47,7 @@ struct FileHashMultiMap
 	};
 	static_assert(sizeof(Block) == 4096);
 
-	MemoryRiver<int> bucket; // size 65537
+	MemoryRiver<std::uint32_t> bucket; // size 65537
 	MemoryRiver<Key> key;
 	MemoryRiver<Block> block;
 
@@ -53,13 +55,13 @@ struct FileHashMultiMap
 		: bucket(prefix + "bucket"), key(prefix + "key"), block(prefix + "block")
 	{
 		if(bucket.size == 0)
-			bucket.append(Nbucket, -1);
+			bucket.append(Nbucket, npos);
 	}
-	template <bool insert> int get(K const &k)
+	template <bool insert> std::uint32_t get(K const &k)
 	{
 		size_t h = hash(k) % Nbucket;
-		int beg = bucket[h];
-		for(int j = beg; j != -1;)
+		auto beg = bucket[h];
+		for(auto j = beg; j != npos;)
 		{
 			Key cur = key[j];
 			if(cur.k == k)
@@ -68,20 +70,20 @@ struct FileHashMultiMap
 		}
 		if constexpr(insert)
 		{
-			int nx = key.push_back(Key{.k = k, .next_idx = beg, .val_idx = -1});
+			std::uint32_t nx = key.push_back(Key{.k = k, .next_idx = beg, .val_idx = npos});
 			bucket.let(h, nx);
 			return nx;
 		}
-		return -1;
+		return npos;
 	}
 
-	bool insert(int k_idx, V v)
+	bool insert(std::uint32_t k_idx, V v)
 	{
 		Key k = key[k_idx];
-		int i = k.val_idx;
-		if(i == -1)
+		std::uint32_t i = k.val_idx;
+		if(i == npos)
 		{
-			Block b{.len = 1, .next = -1, .data = {v}};
+			Block b{.len = 1, .next = npos, .data = {v}};
 			k.val_idx = block.push_back(b);
 			key.let(k_idx, k);
 			return true;
@@ -91,7 +93,7 @@ struct FileHashMultiMap
 			for(Block b;; i = b.next)
 			{
 				b = block[i];
-				if(v <= b.back() || b.next == -1)
+				if(v <= b.back() || b.next == npos)
 				{
 					if(auto j = std::lower_bound(b.begin(), b.end(), v); j == b.end() || *j != v)
 					{
@@ -107,8 +109,8 @@ struct FileHashMultiMap
 							std::vector<V> res(b.begin(), b.end());
 							res.push_back(v);
 							std::sort(res.begin(), res.end());
-							int mid = (Block::cap + 1) / 2;
-							Block right{.len = (int)Block::cap + 1 - mid, .next = b.next};
+							std::uint32_t mid = (Block::cap + 1) / 2;
+							Block right{.len = Block::cap + 1 - mid, .next = b.next};
 							b.len = mid;
 							std::copy_n(res.begin(), mid, b.begin());
 							std::copy(res.begin() + mid, res.end(), right.begin());
@@ -125,11 +127,11 @@ struct FileHashMultiMap
 		}
 	}
 
-	bool erase(int k_idx, V v)
+	bool erase(std::uint32_t k_idx, V v)
 	{
 		Key k = key[k_idx];
-		int pv = -1;
-		for(int i = k.val_idx; i != -1;)
+		std::uint32_t pv = npos;
+		for(std::uint32_t i = k.val_idx; i != npos;)
 		{
 			Block b = block[i];
 			if(v <= b.back())
@@ -142,9 +144,9 @@ struct FileHashMultiMap
 						block.let(i, b);
 					else
 					{
-						if(pv == -1)
+						if(pv == npos)
 						{
-							if(b.next == -1)
+							if(b.next == npos)
 								erase(k.k);
 							else
 							{
@@ -172,15 +174,15 @@ struct FileHashMultiMap
 
 	bool erase(K const &k)
 	{
-		int pv = -1;
+		std::uint32_t pv = npos;
 		size_t h = hash(k) % Nbucket;
 		Key kk;
-		for(int i = bucket[h]; i != -1;)
+		for(std::uint32_t i = bucket[h]; i != npos;)
 		{
 			kk = key[i];
 			if(kk.k == k)
 			{
-				if(pv == -1)
+				if(pv == npos)
 					bucket.let(h, kk.next_idx);
 				else
 				{
@@ -201,7 +203,7 @@ struct FileHashMultiMap
 		key.resize(0);
 		block.resize(0);
 		bucket.resize(0);
-		bucket.append(Nbucket, -1);
+		bucket.append(Nbucket, npos);
 	}
 
 	struct Iterator
@@ -209,43 +211,40 @@ struct FileHashMultiMap
 		Block b;
 		Key k;
 		FileHashMultiMap *parent;
-		int datai, bucketi;
+		std::uint32_t datai, bucketi;
 
 		void step()
 		{
-			if(datai == b.len)
+			if(b.next != npos)
 			{
-				if(b.next != -1)
+				b = parent->block[b.next];
+				datai = 0;
+			}
+			else if(k.next_idx != npos)
+			{
+				k = parent->key[k.next_idx];
+				if(k.val_idx != npos)
+					b = parent->block[k.val_idx];
+				else
+					b = {};
+				datai = 0;
+			}
+			else
+			{
+				++bucketi;
+				if(bucketi == Nbucket)
+					*this = {};
+				else
 				{
-					b = parent->block[b.next];
-					datai = 0;
-				}
-				else if(k.next_idx != -1)
-				{
-					k = parent->key[k.next_idx];
-					if(k.val_idx != -1)
+					if(std::uint32_t keyi = parent->bucket[bucketi]; keyi != npos)
+						k = parent->key[keyi];
+					else
+						k = {.val_idx = npos};
+					if(k.val_idx != npos)
 						b = parent->block[k.val_idx];
 					else
 						b = {};
 					datai = 0;
-				}
-				else
-				{
-					++bucketi;
-					if(bucketi == Nbucket)
-						*this = {};
-					else
-					{
-						if(int keyi = parent->bucket[bucketi]; keyi != -1)
-							k = parent->key[keyi];
-						else
-							k = {.val_idx = -1};
-						if(k.val_idx != -1)
-							b = parent->block[k.val_idx];
-						else
-							b = {};
-						datai = 0;
-					}
 				}
 			}
 		}
@@ -270,24 +269,27 @@ struct FileHashMultiMap
 		{
 			return parent;
 		}
+		friend bool operator==(Iterator const &, Iterator const &) = default;
 	};
 
-	Iterator find(int k_idx)
+	Iterator find(std::uint32_t k_idx)
 	{
+		if(k_idx == npos)
+			return end();
 		Key k = key[k_idx];
-		if(k.val_idx != -1)
-			return Iterator{.cur = block[k.val_idx],
-							.k = key,
+		if(k.val_idx != npos)
+			return Iterator{.b = block[k.val_idx],
+							.k = k,
 							.parent = this,
 							.datai = 0,
 							.bucketi = hash(k.k) % Nbucket};
 		else
-			return Iterator{};
+			return end();
 	}
 
 	Iterator begin()
 	{
-		Iterator res{.parent = this, .bucketi = -1};
+		Iterator res{.parent = this, .bucketi = npos};
 		res.proceed();
 		return res;
 	}
