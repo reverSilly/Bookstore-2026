@@ -1,10 +1,11 @@
 #pragma once
 #include <cstddef>
 #include <cstdint>
-#include <iterator>
+#include <format>
 #include <stdexcept>
 #include <storage/MemoryRiver.hpp>
 #include <utility/hash.hpp>
+#include <utility>
 
 namespace reverSilly
 {
@@ -53,7 +54,7 @@ struct FileHashMap
 	}
 	const_iterator begin()
 	{
-		const_iterator res{.i = -1, .parent = this};
+		const_iterator res{.i = npos, .parent = this};
 		return ++res;
 	}
 	const_iterator end()
@@ -67,6 +68,10 @@ struct FileHashMap
 	{
 		if(table.size == 0)
 			table.resize(Nbucket);
+		if(table.size != Nbucket)
+			throw std::invalid_argument{
+				std::format("incompatible file size for FileHashMap: expected {}, got {}", Nbucket,
+							table.size)};
 	}
 
 	struct ProbeResult
@@ -85,19 +90,13 @@ struct FileHashMap
 					return {.slot = cur, .slot_i = i, .last_tombstone_i = tombstone};
 			}
 			else if(cur.state == Slot::State::Empty)
-				return {npos, {}, tombstone != npos ? tombstone : i};
-			else if(cur.state == Slot::State::Tombstone)
+				return {{}, npos, tombstone != npos ? tombstone : i};
+			else if(cur.state == Slot::State::Tombstone && tombstone == npos)
 				tombstone = i;
 		}
 		return {.slot_i = npos, .last_tombstone_i = tombstone};
 	}
-	const_iterator find(K const &k)
-	{
-		auto [slot, i, _] = probe(k);
-		if(i != npos)
-			return const_iterator{slot, i, this};
-		return end();
-	}
+
 	V at(K const &k)
 	{
 		auto [slot, i, _] = probe(k);
@@ -105,8 +104,50 @@ struct FileHashMap
 			return slot.v;
 		throw std::out_of_range{""};
 	}
+	bool erase(const_iterator it)
+	{
+		if(it.i >= Nbucket)
+			return false;
+		it.slot.state = Slot::State::Tombstone;
+		table.let(it.i, it.slot);
+		return true;
+	}
+
+	auto insert(K const &k, V const &v)
+	{
+		return insert_impl<false, true>(k, v);
+	}
+	auto insert_or_assign(K const &k, V const &v)
+	{
+		return insert_impl<true, true>(k, v);
+	}
+	bool assign(K const &k, V const &v)
+	{
+		return insert_impl<true, false>(k, v).second != end();
+	}
+	const_iterator find(K const &k)
+	{
+		return insert_impl<false, false>(k, {});
+	}
+
+	void clear()
+	{
+		table.resize(0);
+		table.resize(Nbucket);
+	}
+
+	void flush()
+	{
+		table.flush();
+	}
+
+	std::size_t hash(K const &k) const
+	{
+		return hasher(k) % Nbucket;
+	}
+
 	template <bool assign, bool insert>
-	std::pair<bool, const_iterator> insert_or_assign(K const &k, V const &v)
+	std::pair<bool, const_iterator> insert_impl(K const &k, V const &v)
 	{
 		auto [slot, i, tombstone] = probe(k);
 		if(i != npos)
@@ -129,19 +170,6 @@ struct FileHashMap
 		else
 			throw std::overflow_error{"FileHashMap has no capacity to insert new item."};
 		return {true, const_iterator{slot, tombstone, this}};
-	}
-	bool erase(const_iterator it)
-	{
-		if(it.i >= Nbucket)
-			return false;
-		it->slot.state = Slot::State::Tombstone;
-		table.let(it->i, it->slot);
-		return true;
-	}
-
-	std::size_t hash(K const &k) const
-	{
-		return hasher(k) % Nbucket;
 	}
 };
 } // namespace reverSilly
