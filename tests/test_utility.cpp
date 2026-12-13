@@ -1,6 +1,7 @@
 #include "doctest.h"
 #include "utility/FixedString.hpp"
 #include "utility/hash.hpp"
+#include "utility/money.hpp"
 
 #include <cstdint>
 #include <stdexcept>
@@ -11,6 +12,7 @@ namespace
 {
 using reverSilly::FixedString;
 using reverSilly::Fnv1aHash;
+using reverSilly::Bookstore::Money;
 } // namespace
 
 TEST_CASE("FixedString: layout traits, default construction, and zero-padding")
@@ -67,4 +69,34 @@ TEST_CASE("Fnv1aHash: deterministic and distinguishes distinct keys")
 	FixedString<30> u3("Root");
 	CHECK(hasher(u1) == hasher(u2));
 	CHECK(hasher(u1) != hasher(u3));
+}
+
+TEST_CASE("Money: layout, default zero, ordering, and exact integer arithmetic")
+{
+	static_assert(std::is_trivially_copyable_v<Money>);
+	static_assert(sizeof(Money) == sizeof(std::int64_t));
+
+	Money zero;
+	CHECK(zero.cents == 0);
+	CHECK(zero == Money{0});
+
+	Money a{1234};
+	Money b{567};
+	CHECK(a + b == Money{1801});
+	CHECK(a - b == Money{667});
+	CHECK(b - a == Money{-667});
+	CHECK(a * 0 == Money{0});
+	CHECK(a * 3 == Money{3702});
+	CHECK(a * -2 == Money{-2468});
+
+	CHECK(b < a);
+	CHECK(a > b);
+	CHECK(a <= Money{1234});
+	CHECK(a >= Money{1234});
+	CHECK(a != b);
+
+	// 64-bit range check (e.g. high price * large quantity must not overflow 32-bit)
+	Money unit{100000000}; // 1,000,000.00
+	Money total = unit * 100000;
+	CHECK(total.cents == 10000000000000LL);
 }
