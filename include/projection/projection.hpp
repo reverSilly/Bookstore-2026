@@ -1,6 +1,8 @@
 #pragma once
+#include <concepts>
 #include <cstddef>
 #include <schema/events.hpp>
+#include <type_traits>
 
 namespace reverSilly::Bookstore
 {
