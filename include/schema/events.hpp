@@ -1,3 +1,4 @@
+#pragma once
 #include <cstdint>
 #include <schema/records.hpp>
 #include <variant>
