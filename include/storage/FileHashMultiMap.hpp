@@ -1,19 +1,19 @@
 #pragma once
 
-#include "MemoryRiver.hpp"
 #include <algorithm>
 #include <array>
-#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <stdexcept>
+#include <storage/MemoryRiver.hpp>
 #include <string>
 #include <type_traits>
+#include <utility/hash.hpp>
 #include <vector>
 
 namespace reverSilly
 {
-template <typename K, typename V, std::size_t Nbucket = 65537>
+template <typename K, typename V, typename Hash = Fnv1aHash, std::size_t Nbucket = 65537>
 	requires std::is_trivially_copyable_v<K> && std::is_trivially_copyable_v<V>
 struct FileHashMultiMap
 {
@@ -65,6 +65,7 @@ struct FileHashMultiMap
 	MemoryRiver<std::uint32_t> bucket; // size 65537
 	MemoryRiver<Key> key;
 	MemoryRiver<Block> block;
+	Hash hasher;
 
 	FileHashMultiMap(const std::string &prefix = "")
 		: bucket(prefix + "bucket"), key(prefix + "key"), block(prefix + "block")
@@ -74,7 +75,7 @@ struct FileHashMultiMap
 	}
 	template <bool insert> std::uint32_t get(K const &k)
 	{
-		size_t h = hash(k) % Nbucket;
+		size_t h = hasher(k) % Nbucket;
 		auto beg = bucket[h];
 		for(auto j = beg; j != npos;)
 		{
@@ -190,7 +191,7 @@ struct FileHashMultiMap
 	bool erase(K const &k)
 	{
 		std::uint32_t pv = npos;
-		size_t h = hash(k) % Nbucket;
+		size_t h = hasher(k) % Nbucket;
 		Key kk;
 		for(std::uint32_t i = bucket[h]; i != npos;)
 		{
@@ -310,7 +311,7 @@ struct FileHashMultiMap
 							.k = k,
 							.parent = this,
 							.datai = 0,
-							.bucketi = static_cast<std::uint32_t>(hash(k.k) % Nbucket)};
+							.bucketi = static_cast<std::uint32_t>(hasher(k.k) % Nbucket)};
 		else
 			return end();
 	}
@@ -325,20 +326,6 @@ struct FileHashMultiMap
 	Iterator end()
 	{
 		return {};
-	}
-
-	constexpr static size_t hash(const K &key)
-	{
-		constexpr size_t offset_basis = 14695981039346656037ULL;
-		constexpr size_t prime = 1099511628211ULL;
-
-		size_t hash = offset_basis;
-		for(auto b : std::bit_cast<std::array<unsigned char, sizeof(K)>>(key))
-		{
-			hash ^= b;
-			hash *= prime;
-		}
-		return hash;
 	}
 };
 } // namespace reverSilly
