@@ -127,7 +127,7 @@ struct FileHashMap
 	}
 	const_iterator find(K const &k)
 	{
-		return insert_impl<false, false>(k, {});
+		return insert_impl<false, false>(k, {}).second;
 	}
 
 	void clear()

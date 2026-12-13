@@ -11,6 +11,7 @@ namespace reverSilly
 template <std::size_t N> struct FixedString
 {
 	std::array<char, N + 1> data{};
+	FixedString() = default;
 	FixedString(std::string_view sv) : data{}
 	{
 		if(sv.length() > N)
