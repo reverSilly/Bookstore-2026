@@ -1,3 +1,6 @@
+#pragma once
+
+#include <array>
 #include <cstdint>
 #include <type_traits>
 #include <utility/FixedString.hpp>
@@ -19,10 +22,10 @@ using ObjectID = std::int64_t;
 struct Privilege
 {
 	std::uint8_t bits = 0;
-	const static std::uint8_t kCustomerBit{1}, kStaffBit{2}, kOwnerBit{4};
+	constexpr static std::uint8_t kCustomerBit{1}, kStaffBit{2}, kOwnerBit{4};
 	const static Privilege Guest, Customer, Staff, Owner;
 
-	bool has(Privilege b)
+	bool has(Privilege b) const
 	{
 		return (bits & b.bits) == b.bits;
 	}
@@ -36,18 +39,18 @@ struct Meta
 {
 	std::uint64_t magic;
 	std::uint64_t version;
-	std::array<uint64_t, 16> offset;
+	std::array<std::uint64_t, 16> offset{};
 };
 struct Account
 {
 	UserId userid;
 	Password password;
 	Username username;
-	Privilege privlege;
+	Privilege privilege;
 };
 struct Book
 {
-	std::int64_t stock;
+	std::int64_t stock{};
 	Money price;
 	ISBN isbn;
 	BookName name;
