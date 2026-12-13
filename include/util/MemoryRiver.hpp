@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <filesystem>
 #include <fstream>
+#include <ios>
 #include <stdexcept>
 #include <type_traits>
 
@@ -23,8 +24,7 @@ struct MemoryRiver
 		  file(file_name, std::ios_base::in | std::ios_base::out | std::ios_base::binary)
 	{
 		open();
-		if(!file)
-			throw std::invalid_argument{""};
+		file.exceptions(std::ios_base::badbit | std::ios_base::failbit | std::ios_base::eofbit);
 		// file.rdbuf()->pubsetbuf(nullptr, 0);
 		file.seekp(0, std::ios_base::end);
 		size = file.tellp();
@@ -47,7 +47,7 @@ struct MemoryRiver
 
 	void open()
 	{
-		if(!file)
+		if(!file || !file.is_open())
 		{
 			file.clear();
 			file.close();
@@ -62,6 +62,7 @@ struct MemoryRiver
 		file.flush();
 		file.close();
 		std::filesystem::resize_file(path, n * sizeof(T));
+		size = n;
 		open();
 	}
 
