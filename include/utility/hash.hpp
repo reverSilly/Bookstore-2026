@@ -10,7 +10,7 @@ struct Fnv1aHash
 {
 	template <typename K>
 		requires std::has_unique_object_representations_v<K>
-	constexpr std::size_t operator()(const K &key)
+	constexpr std::size_t operator()(const K &key) const
 	{
 		constexpr size_t offset_basis = 14695981039346656037ULL;
 		constexpr size_t prime = 1099511628211ULL;
