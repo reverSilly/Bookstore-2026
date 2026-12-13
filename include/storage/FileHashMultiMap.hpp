@@ -41,7 +41,15 @@ struct FileHashMultiMap
 		{
 			return data.begin() + len;
 		}
+		auto end() const
+		{
+			return data.begin() + len;
+		}
 		auto begin()
+		{
+			return data.begin();
+		}
+		auto begin() const
 		{
 			return data.begin();
 		}
@@ -333,5 +341,4 @@ struct FileHashMultiMap
 		return hash;
 	}
 };
-template class FileHashMultiMap<int, int>;
 } // namespace reverSilly
