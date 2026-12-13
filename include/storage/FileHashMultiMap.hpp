@@ -13,7 +13,7 @@
 
 namespace reverSilly
 {
-template <typename K, typename V, typename Hash = Fnv1aHash, std::size_t Nbucket = 65537>
+template <typename K, typename V, std::size_t Nbucket = 65537, typename Hash = Fnv1aHash>
 	requires std::is_trivially_copyable_v<K> && std::is_trivially_copyable_v<V>
 struct FileHashMultiMap
 {
