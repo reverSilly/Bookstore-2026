@@ -222,6 +222,13 @@ struct FileHashMultiMap
 		bucket.append(Nbucket, npos);
 	}
 
+	void flush()
+	{
+		key.flush();
+		block.flush();
+		bucket.flush();
+	}
+
 	struct Iterator
 	{
 		Block b;
