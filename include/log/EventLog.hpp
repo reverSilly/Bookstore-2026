@@ -8,7 +8,7 @@ struct EventLog
 {
 	MemoryRiver<Event> data;
 
-	void append(Event const &e)
+	void append(Event e)
 	{
 		e.id = size();
 		data.push_back(e);
