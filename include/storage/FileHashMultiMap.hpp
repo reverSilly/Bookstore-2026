@@ -1,8 +1,10 @@
 #pragma once
 
 #include "MemoryRiver.hpp"
+#include <algorithm>
 #include <array>
 #include <cstddef>
+#include <stdexcept>
 #include <string>
 #include <type_traits>
 #include <vector>
@@ -90,11 +92,11 @@ struct FileHashMultiMap
 				b = block[i];
 				if(v <= b.back() || b.next == -1)
 				{
-					if(auto j = lower_bound(b.begin(), b.end(), v); j == b.end() || *j != v)
+					if(auto j = std::lower_bound(b.begin(), b.end(), v); j == b.end() || *j != v)
 					{
 						if(b.len < Block::cap)
 						{
-							copy_backward(j, b.end(), b.end() + 1);
+							std::copy_backward(j, b.end(), b.end() + 1);
 							*j = v;
 							++b.len;
 							block.let(i, b);
@@ -103,12 +105,12 @@ struct FileHashMultiMap
 						{
 							std::vector<V> res(b.begin(), b.end());
 							res.push_back(v);
-							sort(res.begin(), res.end());
+							std::sort(res.begin(), res.end());
 							int mid = (Block::cap + 1) / 2;
 							Block right{.len = (int)Block::cap + 1 - mid, .next = b.next};
 							b.len = mid;
-							copy_n(res.begin(), mid, b.begin());
-							copy(res.begin() + mid, res.end(), right.begin());
+							std::copy_n(res.begin(), mid, b.begin());
+							std::copy(res.begin() + mid, res.end(), right.begin());
 							b.next = block.push_back(right);
 							block.let(i, b);
 						}
@@ -118,7 +120,7 @@ struct FileHashMultiMap
 						return false;
 				}
 			}
-			throw 0;
+			throw std::logic_error{""};
 		}
 	}
 
@@ -131,9 +133,9 @@ struct FileHashMultiMap
 			Block b = block[i];
 			if(v <= b.back())
 			{
-				if(auto j = lower_bound(b.begin(), b.end(), v); j != b.end() && *j == v)
+				if(auto j = std::lower_bound(b.begin(), b.end(), v); j != b.end() && *j == v)
 				{
-					copy(j + 1, b.end(), j);
+					std::copy(j + 1, b.end(), j);
 					--b.len;
 					if(b.len > 0)
 						block.let(i, b);
@@ -145,7 +147,6 @@ struct FileHashMultiMap
 								erase(k.k);
 							else
 							{
-
 								k.val_idx = b.next;
 								key.let(k_idx, k);
 							}
@@ -168,14 +169,14 @@ struct FileHashMultiMap
 		return false;
 	}
 
-	void erase(K const &k)
+	bool erase(K const &k)
 	{
 		int pv = -1;
 		size_t h = hash(k) % Nbucket;
 		Key kk;
 		for(int i = bucket[h]; i != -1;)
 		{
-			k = key[i];
+			kk = key[i];
 			if(kk.k == k)
 			{
 				if(pv == -1)
@@ -186,10 +187,12 @@ struct FileHashMultiMap
 					nx.next_idx = kk.next_idx;
 					key.let(pv, nx);
 				}
+				return true;
 			}
 			pv = i;
 			i = kk.next_idx;
 		}
+		return false;
 	}
 
 	struct Iterator
@@ -244,7 +247,7 @@ struct FileHashMultiMap
 		Iterator &operator++()
 		{
 			++datai;
-			while(datai >= cur.len)
+			while(parent && datai >= cur.len)
 				proceed();
 			return *this;
 		}
@@ -270,6 +273,9 @@ struct FileHashMultiMap
 	Iterator begin()
 	{
 		Iterator res{.parent = this};
+		while(res.parent && res.datai >= res.cur.len)
+			res.proceed();
+		return res;
 	}
 
 	Iterator end()
