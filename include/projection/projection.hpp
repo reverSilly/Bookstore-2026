@@ -22,7 +22,7 @@ constexpr std::size_t to_int(ProjectionId i)
 static_assert(to_int(ProjectionId::Count) <= Meta{}.offset.size());
 
 template <typename T>
-concept Projection = requires(T obj, Event const &e) {
+concept IsProjection = requires(T obj, Event const &e) {
 	obj.apply(e);
 	obj.clear();
 	obj.flush();
