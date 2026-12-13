@@ -40,6 +40,7 @@ struct Meta
 	std::uint64_t magic;
 	std::uint64_t version;
 	std::array<std::uint64_t, 16> offset{};
+	friend bool operator==(Meta const &, Meta const &) = default;
 };
 struct Account
 {
@@ -47,6 +48,7 @@ struct Account
 	Password password;
 	Username username;
 	Privilege privilege;
+	friend bool operator==(Account const &, Account const &) = default;
 };
 struct Book
 {
@@ -56,10 +58,12 @@ struct Book
 	BookName name;
 	Author author;
 	Keyword keyword;
+	friend bool operator==(Book const &, Book const &) = default;
 };
 struct FinancialPrefix
 {
 	Money income, expense;
+	friend bool operator==(FinancialPrefix, FinancialPrefix) = default;
 };
 static_assert(std::is_trivially_copyable_v<Meta>);
 static_assert(std::is_trivially_copyable_v<Account>);
