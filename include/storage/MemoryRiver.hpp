@@ -33,7 +33,7 @@ struct MemoryRiver
 		size /= sizeof(T);
 	}
 
-	void fill(size_t n, T v)
+	void append(size_t n, T v)
 	{
 		file.clear();
 		file.seekp(0, std::ios_base::end);
