@@ -14,4 +14,4 @@ compile_commands.json
 .vscode/
 
 #tests
-tests/
+testcases/
