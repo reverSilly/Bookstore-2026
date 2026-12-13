@@ -9,6 +9,13 @@ endif()
 option(BOOKSTORE_ENABLE_TESTS "Enable unit tests" OFF)
 option(BOOKSTORE_ENABLE_SANITIZERS "Enable ASan and UBSan" OFF)
 
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+add_library(bookstore_core INTERFACE)
+target_compile_features(bookstore_core INTERFACE cxx_std_20)
+target_include_directories(bookstore_core INTERFACE include)
+target_compile_options(bookstore_core INTERFACE -Wall -Wextra)
+
 if(BOOKSTORE_ENABLE_SANITIZERS)
   target_compile_options(bookstore_core INTERFACE -fsanitize=address,undefined -fno-omit-frame-pointer -g)
   target_link_options(bookstore_core INTERFACE -fsanitize=address,undefined)
@@ -22,15 +29,5 @@ if(BOOKSTORE_ENABLE_TESTS)
   add_test(NAME unit_tests COMMAND bookstore_tests)
 endif()
 
-set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
-
-add_library(bookstore_core INTERFACE)
-target_compile_features(bookstore_core INTERFACE cxx_std_20)
-target_include_directories(bookstore_core INTERFACE include)
-target_compile_options(bookstore_core INTERFACE -Wall -Wextra)
-
 add_executable(code src/main.cpp)
 target_link_libraries(code PRIVATE bookstore_core)
-target_compile_features(code PRIVATE cxx_std_20)
-target_include_directories(code PRIVATE include)
-target_compile_options(code PRIVATE -Wall -Wextra)
