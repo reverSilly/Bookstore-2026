@@ -52,7 +52,7 @@ struct FileHashMultiMap
 		: bucket(prefix + "bucket"), key(prefix + "key"), block(prefix + "block")
 	{
 		if(bucket.size == 0)
-			bucket.fill(Nbucket, -1);
+			bucket.append(Nbucket, -1);
 	}
 	template <bool insert> int get(K const &k)
 	{
@@ -193,6 +193,14 @@ struct FileHashMultiMap
 			i = kk.next_idx;
 		}
 		return false;
+	}
+
+	void clear()
+	{
+		key.resize(0);
+		block.resize(0);
+		bucket.resize(0);
+		bucket.append(Nbucket, -1);
 	}
 
 	struct Iterator
