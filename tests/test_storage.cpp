@@ -219,7 +219,7 @@ TEST_CASE("MemoryRiver: out-of-range and misaligned file errors")
 		const char bytes[5] = {1, 2, 3, 4, 5};
 		ofs.write(bytes, sizeof(bytes));
 	}
-	CHECK_THROWS_AS(MemoryRiver<std::int64_t>(bad_file), std::invalid_argument);
+	CHECK_THROWS_AS((void)MemoryRiver<std::int64_t>{bad_file}, std::invalid_argument);
 }
 
 TEST_CASE("MemoryRiver: POD struct round-trip")
