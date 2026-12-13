@@ -23,7 +23,7 @@ endif()
 
 if(BOOKSTORE_ENABLE_TESTS)
   enable_testing()
-  add_executable(bookstore_tests tests/main.cpp tests/test_storage.cpp tests/test_utility.cpp)
+  add_executable(bookstore_tests tests/main.cpp tests/test_storage.cpp tests/test_utility.cpp tests/test_log.cpp)
   target_include_directories(bookstore_tests PRIVATE vendor)
   target_link_libraries(bookstore_tests PRIVATE bookstore_core)
   add_test(NAME unit_tests COMMAND bookstore_tests)
