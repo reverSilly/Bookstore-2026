@@ -24,7 +24,7 @@ void AccountProjection::apply(Event const &e)
 						  [this](Event::AccountDelete const &e)
 						  { ensure(data.erase(data.find(e.userid)), "delete account not exist"); },
 						  [](auto &&) {}},
-			   data);
+			   e.payload);
 }
 void AccountProjection::clear()
 {
