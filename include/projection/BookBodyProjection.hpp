@@ -12,6 +12,10 @@ struct BookBodyProjection
 {
 	MemoryRiver<Book> data;
 	FileHashMap<ObjectID, std::size_t> index;
+	BookBodyProjection(const std::string prefix)
+		: data(prefix + "-bookbody-data"), index(prefix + "-bookbody-index")
+	{
+	}
 	void apply(Event const &e);
 	void clear();
 	void flush();
