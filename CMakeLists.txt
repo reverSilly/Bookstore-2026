@@ -12,7 +12,8 @@ option(BOOKSTORE_ENABLE_SANITIZERS "Enable ASan and UBSan" OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 add_library(bookstore_core STATIC src/projection/AccountProjection.cpp src/projection/FinanceProjection.cpp
-  src/projection/BookBodyProjection.cpp)
+  src/projection/BookBodyProjection.cpp
+  src/projection/IsbnIndexProjection.cpp)
 target_compile_features(bookstore_core PUBLIC cxx_std_20)
 target_include_directories(bookstore_core PUBLIC include)
 target_compile_options(bookstore_core PUBLIC -Wall -Wextra)
