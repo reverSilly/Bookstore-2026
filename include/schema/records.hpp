@@ -37,6 +37,7 @@ inline constexpr Privilege Privilege::Guest{0}, Privilege::Customer{1}, Privileg
 
 struct Meta
 {
+	constexpr static std::uint64_t kMagic{0x8be9'b833'2578'dec2}, kVersion{0};
 	std::uint64_t magic;
 	std::uint64_t version;
 	std::array<std::uint64_t, 16> offset{};
