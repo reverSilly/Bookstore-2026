@@ -1,5 +1,7 @@
 #pragma once
+#include <array>
 #include <concepts>
+#include <cstddef>
 #include <log/EventLog.hpp>
 #include <projection/AccountProjection.hpp>
 #include <projection/BookBodyProjection.hpp>
@@ -90,13 +92,13 @@ template <typename... Ps> struct BasicProjectionManager
 	static_assert(
 		[]() consteval
 		{
-			std::array ids{Ps::id...};
-			for(int i = 0; i < sizeProjection; ++i)
-				for(int j = 0; j < i; ++i)
+			std::array<ProjectionId, sizeProjection> ids{Ps::id...};
+			for(std::size_t i = 0; i < sizeProjection; ++i)
+				for(std::size_t j = 0; j < i; ++j)
 					if(ids[i] == ids[j])
 						return false;
 			return true;
-		});
+		}());
 };
 using ProjectionManager =
 	BasicProjectionManager<AccountProjection, BookBodyProjection, IsbnIndexProjection,
