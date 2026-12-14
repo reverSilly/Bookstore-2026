@@ -9,6 +9,7 @@ namespace reverSilly::Bookstore
 struct KeywordIndexProjection
 {
 	FileHashMultiMap<Keyword, ObjectID> index;
+	KeywordIndexProjection(std::string const &prefix) : index(prefix + "-keyword-index") {}
 	void apply(Event const &e);
 	void clear();
 	void flush();

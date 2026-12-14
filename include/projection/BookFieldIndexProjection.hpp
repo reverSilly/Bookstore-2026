@@ -49,8 +49,8 @@ template <ProjectionId Id, auto fieldPtr, auto &suffix> struct BookFieldIndexPro
 	}
 	constexpr static ProjectionId id{Id};
 };
-constexpr char name_index_str[] = "-name-index";
-constexpr char author_index_str[] = "-author-index";
+inline constexpr char name_index_str[] = "-name-index";
+inline constexpr char author_index_str[] = "-author-index";
 using NameIndexProjection =
 	BookFieldIndexProjection<ProjectionId::NameIndex, &Book::name, name_index_str>;
 using AuthorIndexProjection =

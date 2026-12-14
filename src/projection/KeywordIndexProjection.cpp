@@ -11,11 +11,14 @@
 
 namespace reverSilly::Bookstore
 {
+namespace
+{
 void check_no_empty(std::vector<std::string_view> const &v)
 {
 	for(auto s : v)
 		ensure(!s.empty());
 }
+} // namespace
 void KeywordIndexProjection::apply(Event const &e)
 {
 	std::visit(overloaded{[this](Event::BookCreate const &e)
