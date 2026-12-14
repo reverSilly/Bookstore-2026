@@ -3,6 +3,7 @@
 #include "utility/error.hpp"
 #include <cstddef>
 #include <projection/FinanceProjection.hpp>
+#include <utility/overloaded.hpp>
 #include <variant>
 
 namespace reverSilly::Bookstore
