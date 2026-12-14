@@ -68,7 +68,7 @@ struct FileHashMultiMap
 	Hash hasher;
 
 	FileHashMultiMap(const std::string &prefix = "")
-		: bucket(prefix + "bucket"), key(prefix + "key"), block(prefix + "block")
+		: bucket(prefix + "-bucket"), key(prefix + "-key"), block(prefix + "-block")
 	{
 		if(bucket.size == 0)
 			bucket.append(Nbucket, npos);

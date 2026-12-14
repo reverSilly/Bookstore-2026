@@ -9,7 +9,7 @@ namespace reverSilly::Bookstore
 struct AccountProjection
 {
 	FileHashMap<UserId, Account> data;
-	AccountProjection(std::string const &prefix) : data(prefix + "account") {}
+	AccountProjection(std::string const &prefix) : data(prefix + "-account") {}
 	void apply(Event const &e);
 	void clear();
 	void flush();
