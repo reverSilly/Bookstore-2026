@@ -1,4 +1,7 @@
 #include "schema/events.hpp"
+#include "schema/records.hpp"
+#include "utility/error.hpp"
+#include <cstddef>
 #include <projection/FinanceProjection.hpp>
 #include <variant>
 
@@ -26,5 +29,15 @@ void FinanceProjection::clear()
 void FinanceProjection::flush()
 {
 	data.flush();
+}
+std::size_t FinanceProjection::count() const
+{
+	return data.size - 1;
+}
+FinancialPrefix FinanceProjection::sum(std::size_t l, std::size_t r)
+{
+	ensure(l <= r && r <= count(), "projection FinanceProjection.range out of range");
+	auto L = data[l], R = data[r];
+	return {R.income - L.income, R.expense - L.expense};
 }
 } // namespace reverSilly::Bookstore
