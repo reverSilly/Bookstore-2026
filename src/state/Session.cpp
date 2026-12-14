@@ -6,7 +6,7 @@
 
 namespace reverSilly::Bookstore
 {
-void Session::push(UserId user, Privilege priv)
+void Session::push(UserId const &user, Privilege priv)
 {
 	stack.push_back({.user = user, .selected = std::nullopt, .privilege = priv});
 }
@@ -40,7 +40,7 @@ void Session::select(ObjectID id)
 		throw BusinessError{"select when no account logged in"};
 	stack.back().selected = id;
 }
-bool Session::is_logged_in(UserId user) const
+bool Session::is_logged_in(UserId const &user) const
 {
 	return std::ranges::any_of(stack, [user](auto &i) { return i.user == user; });
 }
