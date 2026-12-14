@@ -4,7 +4,6 @@
 #include <schema/records.hpp>
 #include <storage/MemoryRiver.hpp>
 #include <string>
-#include <utility/overloaded.hpp>
 
 namespace reverSilly::Bookstore
 {
