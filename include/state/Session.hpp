@@ -19,6 +19,7 @@ struct Session
 	UserId user() const;
 	Privilege privilege() const;
 	std::optional<ObjectID> selected() const;
+	void select(ObjectID);
 	bool is_logged_in(UserId) const;
 	void require(Privilege priv) const;
 	void clear();

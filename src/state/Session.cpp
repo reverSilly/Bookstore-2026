@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <format>
 #include <schema/records.hpp>
 #include <state/Session.hpp>
 #include <utility/error.hpp>
@@ -32,6 +33,12 @@ std::optional<ObjectID> Session::selected() const
 	if(stack.empty())
 		return std::nullopt;
 	return stack.back().selected;
+}
+void Session::select(ObjectID id)
+{
+	if(stack.empty())
+		throw BusinessError{"select when no account logged in"};
+	stack.back().selected = id;
 }
 bool Session::is_logged_in(UserId user) const
 {
