@@ -12,6 +12,8 @@ void FinanceProjection::apply(Event const &e)
 {
 	std::visit(overloaded{[this](Event::BookStock const &e)
 						  {
+							  ensure(e.delta_stock != 0);
+							  ensure(e.amount >= Money{0});
 							  auto l = data[data.size - 1];
 							  if(e.delta_stock > 0)
 								  l.expense = l.expense + e.amount;
