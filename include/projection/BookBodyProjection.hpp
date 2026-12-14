@@ -15,6 +15,7 @@ struct BookBodyProjection
 	void apply(Event const &e);
 	void clear();
 	void flush();
+	Book at(ObjectID);
 	constexpr static ProjectionId id{ProjectionId::BookBody};
 };
 static_assert(IsProjection<BookBodyProjection>);

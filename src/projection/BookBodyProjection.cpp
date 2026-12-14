@@ -1,3 +1,4 @@
+#include "schema/records.hpp"
 #include <projection/BookBodyProjection.hpp>
 #include <utility/error.hpp>
 #include <utility/overloaded.hpp>
@@ -17,20 +18,18 @@ void BookBodyProjection::apply(Event const &e)
 						  [this](Event::BookModify const &e)
 						  {
 							  ensure(e.before.stock == e.after.stock);
-							  auto it = index.find(e.book_id);
-							  ensure(it != index.end(), "modify book id not exist");
-							  ensure(data[(*it).v] == e.before);
-							  data.let((*it).v, e.after);
+							  auto v = index.at(e.book_id);
+							  ensure(data[v] == e.before);
+							  data.let(v, e.after);
 						  },
 						  [this](Event::BookStock const &e)
 						  {
 							  ensure(e.delta_stock != 0);
-							  auto it = index.find(e.book_id);
-							  ensure(it != index.end());
-							  auto book = data[(*it).v];
+							  auto v = index.at(e.book_id);
+							  auto book = data[v];
 							  book.stock += e.delta_stock;
 							  ensure(book.stock >= 0);
-							  data.let((*it).v, book);
+							  data.let(v, book);
 						  },
 						  [](auto &&) {}},
 			   e.payload);
@@ -44,5 +43,9 @@ void BookBodyProjection::flush()
 {
 	data.flush();
 	index.flush();
+}
+Book BookBodyProjection::at(ObjectID id)
+{
+	return data[index.at(id)];
 }
 } // namespace reverSilly::Bookstore
