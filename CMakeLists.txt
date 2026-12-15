@@ -34,5 +34,5 @@ if(BOOKSTORE_ENABLE_TESTS)
   add_test(NAME unit_tests COMMAND bookstore_tests)
 endif()
 
-add_executable(code src/main.cpp)
+add_executable(code src/main.cpp src/cli/parser.cpp)
 target_link_libraries(code PRIVATE bookstore_core)
