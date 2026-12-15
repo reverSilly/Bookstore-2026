@@ -52,7 +52,7 @@ void render_report_finance(std::ostream &os, std::span<const Event> ev)
 	render_events(os, ev, [](Event const &e)
 				  { return std::holds_alternative<Event::BookStock>(e.payload); });
 }
-void render_report_employee(std::ostream &os, std::span<const Event> &ev)
+void render_report_employee(std::ostream &os, std::span<const Event> ev)
 {
 	render_events(os, ev, [](Event const &) { return true; });
 }
