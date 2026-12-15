@@ -22,7 +22,7 @@ target_include_directories(bookstore_core PUBLIC include)
 target_compile_options(bookstore_core PUBLIC -Wall -Wextra)
 
 add_library(bookstore_cli STATIC src/cli/parser.cpp)
-target_link_libraries(bookstore_cli PRIVATE bookstore_core)
+target_link_libraries(bookstore_cli PUBLIC bookstore_core)
 
 if(BOOKSTORE_ENABLE_SANITIZERS)
   target_compile_options(bookstore_core PUBLIC -fsanitize=address,undefined -fno-omit-frame-pointer -g)
