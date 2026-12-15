@@ -1,9 +1,9 @@
 #pragma once
+#include <optional>
 #include <ostream>
 #include <schema/events.hpp>
 #include <schema/records.hpp>
 #include <span>
-#include <string>
 
 namespace reverSilly::Bookstore::cli
 {
