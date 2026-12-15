@@ -38,7 +38,7 @@ if(BOOKSTORE_ENABLE_TESTS)
   target_link_libraries(bookstore_tests PRIVATE bookstore_core)
   add_test(NAME unit_tests COMMAND bookstore_tests)
 
-  add_executable(bookstore_cli_tests tests/main.cpp tests/test_parser.cpp)
+  add_executable(bookstore_cli_tests tests/main.cpp tests/test_parser.cpp tests/test_cli.cpp)
   target_include_directories(bookstore_cli_tests PRIVATE vendor)
   target_link_libraries(bookstore_cli_tests PRIVATE bookstore_cli)
   add_test(NAME cli_unit_tests COMMAND bookstore_cli_tests)
