@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <array>
 #include <compare>
+#include <cstddef>
 #include <cstdint>
 #include <format>
 #include <stdexcept>
@@ -23,6 +24,7 @@ template <std::size_t N> struct FixedString
 	{
 		return {data.begin()};
 	}
+	constexpr static std::size_t capacity = N;
 	friend bool operator==(FixedString const &, FixedString const &) = default;
 	friend std::strong_ordering operator<=>(FixedString const &, FixedString const &) = default;
 };
