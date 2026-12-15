@@ -22,22 +22,15 @@
 
 namespace reverSilly::Bookstore::cli
 {
-std::vector<std::string_view> tokenize(std::string_view line)
+namespace
 {
-	if(line.ends_with('\r'))
-		line.remove_suffix(1);
-	for(std::uint8_t ch : line)
+void check_printable(std::string_view sv)
+{
+	for(std::uint8_t ch : sv)
 		if(!std::isprint(ch))
 			throw BusinessError{
 				std::format("input should not contain not printable char {}", (int)ch)};
-	std::vector<std::string_view> res;
-	for(auto s : line | std::views::split(' '))
-		if(!s.empty())
-			res.push_back({s.begin(), s.end()});
-	return res;
 }
-namespace
-{
 template <class F> void check_len(std::string_view sv)
 {
 	if(sv.length() > F::capacity)
@@ -54,8 +47,9 @@ template <class F> F parse_Idn(std::string_view sv)
 			throw BusinessError(std::format("illegal char in identifier: {}", (int)ch));
 	return sv;
 }
-std::string_view unquote(std::string_view quoted)
+template <class F> std::string_view unquote(std::string_view quoted)
 {
+	check_printable(quoted);
 	if(quoted.length() < 3)
 		throw BusinessError{"quoted length too short"};
 	if(!quoted.starts_with('"') || !quoted.ends_with('"'))
@@ -64,9 +58,21 @@ std::string_view unquote(std::string_view quoted)
 	quoted.remove_suffix(1);
 	if(std::ranges::any_of(quoted, [](char ch) { return ch == '"'; }))
 		throw BusinessError{"excessive quote"};
+	check_len<F>(quoted);
 	return quoted;
 }
 } // namespace
+std::vector<std::string_view> tokenize(std::string_view line)
+{
+	if(line.ends_with('\r'))
+		line.remove_suffix(1);
+	check_printable(line);
+	std::vector<std::string_view> res;
+	for(auto s : line | std::views::split(' '))
+		if(!s.empty())
+			res.push_back({s.begin(), s.end()});
+	return res;
+}
 UserId parse_userid(std::string_view sv)
 {
 	return parse_Idn<UserId>(sv);
@@ -75,8 +81,15 @@ Password parse_password(std::string_view sv)
 {
 	return parse_Idn<Password>(sv);
 }
+Username parse_username(std::string_view sv)
+{
+	check_printable(sv);
+	check_len<Username>(sv);
+	return sv;
+}
 ISBN parse_isbn(std::string_view sv)
 {
+	check_printable(sv);
 	check_len<ISBN>(sv);
 	return sv;
 }
@@ -112,21 +125,25 @@ Money parse_money(std::string_view sv)
 		throw BusinessError{std::format("too many . in money: {}", sv)};
 	else if(dots == 0)
 		return Money{std::stoll(std::string{sv}) * 100};
-	else if(dots == 1)
+	else
 	{
 		Money res{};
 		for(auto s : sv | std::views::split('.'))
 		{
 			if(s.empty())
 				throw BusinessError{"empty part in money"};
-			if(s.end() == sv.end() && s.size() > 2)
-				throw BusinessError{"too much cents"};
 			res.cents *= 100;
 			res.cents += std::stoll(std::string{s.begin(), s.end()});
+			if(s.end() == sv.end())
+			{
+				if(s.size() > 2)
+					throw BusinessError{"too much cents"};
+				if(s.size() == 1)
+					res.cents += (res.cents % 100) * 9;
+			}
 		}
 		return res;
 	}
-	ensure(false);
 }
 
 Executor::BookFilter parse_book_filter(std::string_view sv)
@@ -134,15 +151,18 @@ Executor::BookFilter parse_book_filter(std::string_view sv)
 	using namespace std::string_view_literals;
 	using Type = Executor::BookFilter::Field;
 	if(sv.starts_with("-ISBN="sv))
+	{
+		check_len<ISBN>(sv.substr(6));
 		return {.type = Type::Isbn, .value = sv.substr(6)};
+	}
 	if(sv.starts_with("-name="sv))
-		return {.type = Type::Name, .value = unquote(sv.substr(6))};
+		return {.type = Type::Name, .value = unquote<BookName>(sv.substr(6))};
 	if(sv.starts_with("-author="sv))
-		return {.type = Type::Author, .value = unquote(sv.substr(8))};
+		return {.type = Type::Author, .value = unquote<Author>(sv.substr(8))};
 	if(sv.starts_with("-keyword="sv))
 	{
 		sv.remove_prefix(9);
-		sv = unquote(sv);
+		sv = unquote<Keyword>(sv);
 		if(std::ranges::any_of(sv, [](char ch) { return ch == '|'; }))
 			throw BusinessError{std::format("multiple keyword in book filter: {}", sv)};
 		return {.type = Type::Keyword, .value = sv};
@@ -157,7 +177,7 @@ template <class T> void check_empty(std::optional<T> const &t)
 		throw BusinessError{"redefinition of book field"};
 }
 } // namespace
-Executor::BookPatch parse_book_patch(std::span<std::string_view> sv)
+Executor::BookPatch parse_book_patch(std::span<std::string_view const> sv)
 {
 	Executor::BookPatch res;
 	for(auto i : sv)
@@ -165,22 +185,22 @@ Executor::BookPatch parse_book_patch(std::span<std::string_view> sv)
 		if(i.starts_with("-ISBN="))
 		{
 			check_empty(res.isbn);
-			res.isbn = i.substr(6);
+			res.isbn = parse_isbn(i.substr(6));
 		}
-		if(i.starts_with("-name="))
+		else if(i.starts_with("-name="))
 		{
 			check_empty(res.name);
-			res.name = unquote(i.substr(6));
+			res.name = unquote<BookName>(i.substr(6));
 		}
-		if(i.starts_with("-author="))
+		else if(i.starts_with("-author="))
 		{
 			check_empty(res.author);
-			res.author = unquote(i.substr(8));
+			res.author = unquote<Author>(i.substr(8));
 		}
-		if(i.starts_with("-keyword="))
+		else if(i.starts_with("-keyword="))
 		{
 			check_empty(res.keyword);
-			i = unquote(i.substr(9));
+			i = unquote<Keyword>(i.substr(9));
 			auto parts = split_keywords(i);
 			for(auto j : parts)
 				if(j.empty())
@@ -190,7 +210,16 @@ Executor::BookPatch parse_book_patch(std::span<std::string_view> sv)
 				throw BusinessError{"duplicated keywords"};
 			res.keyword = i;
 		}
+		else if(i.starts_with("-price="))
+		{
+			check_empty(res.price);
+			res.price = parse_money(i.substr(7));
+		}
+		else
+			throw BusinessError{std::format("unknown book field specified: {}", i)};
 	}
+	if(res.empty())
+		throw BusinessError{"no book field modified"};
 	return res;
 }
 } // namespace reverSilly::Bookstore::cli
