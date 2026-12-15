@@ -15,7 +15,8 @@ add_library(bookstore_core STATIC src/projection/AccountProjection.cpp src/proje
   src/projection/BookBodyProjection.cpp
   src/projection/IsbnIndexProjection.cpp
   src/projection/KeywordIndexProjection.cpp
-  src/state/Session.cpp)
+  src/state/Session.cpp
+  src/executor/Executor.cpp)
 target_compile_features(bookstore_core PUBLIC cxx_std_20)
 target_include_directories(bookstore_core PUBLIC include)
 target_compile_options(bookstore_core PUBLIC -Wall -Wextra)
