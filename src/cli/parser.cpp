@@ -1,24 +1,20 @@
-#include "executor/Executor.hpp"
-#include "schema/records.hpp"
-#include "utility/FixedString.hpp"
-#include "utility/error.hpp"
-#include "utility/keyword.hpp"
 #include <algorithm>
-#include <atomic>
 #include <cctype>
 #include <charconv>
 #include <cli/parser.hpp>
-#include <cstddef>
 #include <cstdint>
-#include <cstdlib>
+#include <executor/Executor.hpp>
 #include <format>
 #include <limits>
 #include <optional>
 #include <ranges>
+#include <schema/records.hpp>
 #include <span>
 #include <string>
 #include <string_view>
-#include <tuple>
+#include <utility/FixedString.hpp>
+#include <utility/error.hpp>
+#include <utility/keyword.hpp>
 
 namespace reverSilly::Bookstore::cli
 {
@@ -206,7 +202,7 @@ Executor::BookPatch parse_book_patch(std::span<std::string_view const> sv)
 				if(j.empty())
 					throw BusinessError{"empty keywords"};
 			std::ranges::sort(parts);
-			if(std::ranges::unique(parts).end() != parts.end())
+			if(!std::ranges::unique(parts).empty())
 				throw BusinessError{"duplicated keywords"};
 			res.keyword = i;
 		}
