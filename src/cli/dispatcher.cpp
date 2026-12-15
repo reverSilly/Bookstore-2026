@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <executor/Executor.hpp>
 #include <format>
+#include <iostream>
 #include <schema/records.hpp>
 #include <string_view>
 #include <utility/error.hpp>
@@ -28,7 +29,10 @@ bool dispatch(std::string_view line, Executor &e, std::ostream &os)
 			return true;
 		auto op = toks.front();
 		if(op == "quit" || op == "exit")
+		{
+			ensure_size<1>(toks);
 			return false;
+		}
 		if(op == "su")
 		{
 			if(toks.size() == 2)
@@ -39,7 +43,10 @@ bool dispatch(std::string_view line, Executor &e, std::ostream &os)
 				throw BusinessError{"invalid argument number for su"};
 		}
 		else if(op == "logout")
+		{
+			ensure_size<1>(toks);
 			e.logout();
+		}
 		else if(op == "register")
 		{
 			ensure_size<4>(toks);
@@ -115,7 +122,7 @@ bool dispatch(std::string_view line, Executor &e, std::ostream &os)
 			ensure_size<1>(toks);
 			render_log(os, e.get_log());
 		}
-		else if(op == "render")
+		else if(op == "report")
 		{
 			ensure_size<2>(toks);
 			auto log = e.get_log();
@@ -124,7 +131,7 @@ bool dispatch(std::string_view line, Executor &e, std::ostream &os)
 			else if(toks[1] == "employee")
 				render_report_employee(os, log);
 			else
-				throw BusinessError{std::format("render {} command not supported", toks[1])};
+				throw BusinessError{std::format("report {} command not supported", toks[1])};
 		}
 		else
 			throw BusinessError{std::format("command {} not supported", op)};
@@ -132,8 +139,8 @@ bool dispatch(std::string_view line, Executor &e, std::ostream &os)
 	}
 	catch(BusinessError &e)
 	{
-#ifndef ONLINE_JUDGE
-		os << e.what() << '\n';
+#ifndef NDEBUG
+		std::cerr << e.what() << '\n';
 #endif
 		os << "Invalid\n";
 		return true;

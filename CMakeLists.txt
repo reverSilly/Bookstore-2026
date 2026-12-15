@@ -45,5 +45,4 @@ if(BOOKSTORE_ENABLE_TESTS)
 endif()
 
 add_executable(code src/main.cpp)
-target_compile_definitions(code PRIVATE ONLINE_JUDGE)
 target_link_libraries(code PRIVATE bookstore_cli)
