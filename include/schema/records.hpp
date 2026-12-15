@@ -2,6 +2,9 @@
 
 #include <array>
 #include <cstdint>
+#include <format>
+#include <ostream>
+#include <string>
 #include <type_traits>
 #include <utility/FixedString.hpp>
 #include <utility/money.hpp>
@@ -71,4 +74,26 @@ static_assert(std::is_trivially_copyable_v<Account>);
 static_assert(std::is_trivially_copyable_v<Book>);
 static_assert(std::is_trivially_copyable_v<FinancialPrefix>);
 
+} // namespace reverSilly::Bookstore
+
+template <> struct std::formatter<reverSilly::Bookstore::Money> : std::formatter<std::string_view>
+{
+	auto format(reverSilly::Bookstore::Money money, std::format_context &ctx) const
+	{
+		std::string s;
+		if(money.cents < 0)
+		{
+			money.cents = -money.cents;
+			s = "-";
+		}
+		s += std::format("{}.{:02}", money.cents / 100, money.cents % 100);
+		return std::formatter<std::string_view>::format(s, ctx);
+	}
+};
+namespace reverSilly::Bookstore
+{
+inline std::ostream &operator<<(std::ostream &os, reverSilly::Bookstore::Money money)
+{
+	return os << std::format("{}", money);
+}
 } // namespace reverSilly::Bookstore
