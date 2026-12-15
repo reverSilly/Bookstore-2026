@@ -20,12 +20,15 @@ namespace reverSilly::Bookstore::cli
 {
 namespace
 {
-void check_printable(std::string_view sv)
+template <bool space> void check_printable(std::string_view sv)
 {
-	for(std::uint8_t ch : sv)
-		if(!std::isprint(ch))
-			throw BusinessError{
-				std::format("input should not contain not printable char {}", (int)ch)};
+	if constexpr(space)
+	{
+		if(!std::ranges::all_of(sv, static_cast<int (*)(int)>(std::isprint)))
+			throw BusinessError{std::format("input should not contain not printable char")};
+	}
+	else if(!std::ranges::all_of(sv, static_cast<int (*)(int)>(std::isgraph)))
+		throw BusinessError{std::format("input should not contain not printable char or space")};
 }
 template <class F> void check_len(std::string_view sv)
 {
@@ -45,7 +48,7 @@ template <class F> F parse_Idn(std::string_view sv)
 }
 template <class F> std::string_view unquote(std::string_view quoted)
 {
-	check_printable(quoted);
+	check_printable<false>(quoted);
 	if(quoted.length() < 3)
 		throw BusinessError{"quoted length too short"};
 	if(!quoted.starts_with('"') || !quoted.ends_with('"'))
@@ -62,7 +65,7 @@ std::vector<std::string_view> tokenize(std::string_view line)
 {
 	if(line.ends_with('\r'))
 		line.remove_suffix(1);
-	check_printable(line);
+	check_printable<true>(line);
 	std::vector<std::string_view> res;
 	for(auto s : line | std::views::split(' '))
 		if(!s.empty())
@@ -79,13 +82,13 @@ Password parse_password(std::string_view sv)
 }
 Username parse_username(std::string_view sv)
 {
-	check_printable(sv);
+	check_printable<false>(sv);
 	check_len<Username>(sv);
 	return sv;
 }
 ISBN parse_isbn(std::string_view sv)
 {
-	check_printable(sv);
+	check_printable<false>(sv);
 	check_len<ISBN>(sv);
 	return sv;
 }
@@ -149,6 +152,7 @@ Executor::BookFilter parse_book_filter(std::string_view sv)
 	if(sv.starts_with("-ISBN="sv))
 	{
 		check_len<ISBN>(sv.substr(6));
+		check_printable<false>(sv);
 		return {.type = Type::Isbn, .value = sv.substr(6)};
 	}
 	if(sv.starts_with("-name="sv))
