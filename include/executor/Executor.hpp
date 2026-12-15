@@ -9,6 +9,7 @@
 #include <projection/ProjectionManager.hpp>
 #include <schema/records.hpp>
 #include <state/Session.hpp>
+#include <string_view>
 #include <vector>
 
 namespace reverSilly::Bookstore
@@ -50,6 +51,12 @@ struct Executor
 	Session session;
 	Executor(std::string const &prefix) : log({prefix + "-log"}), pm{log, prefix + "-projections"}
 	{
+		using namespace std::string_view_literals;
+		if(log.size() == 0)
+			push_event(Event::AccountCreate{.account = {.userid = "root"sv,
+														.password = "sjtu"sv,
+														.username = "root"sv,
+														.privilege = Privilege::Owner}});
 	}
 	void su(UserId const &, std::optional<Password> const &);
 	void logout();
@@ -72,9 +79,14 @@ private:
 	{
 		log.push_back(Event{.operator_id = session.user(), .payload = payload});
 	}
-	void require_privilege(Privilege);
 	void legal_privilege(Privilege);
-	AccountProjection &exist(UserId const &);
+	template <bool op> AccountProjection &exist(UserId const &id)
+	{
+		auto &p = pm.get<AccountProjection>();
+		if((p.data.find(id) == p.data.end()) == op)
+			throw BusinessError{std::format("user id {} not exist", id.str())};
+		return p;
+	}
 	template <bool op> IsbnIndexProjection &exist(ISBN const &isbn)
 	{
 		auto &pi = pm.get<IsbnIndexProjection>();
