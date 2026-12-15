@@ -21,7 +21,8 @@ target_compile_features(bookstore_core PUBLIC cxx_std_20)
 target_include_directories(bookstore_core PUBLIC include)
 target_compile_options(bookstore_core PUBLIC -Wall -Wextra)
 
-add_library(bookstore_cli STATIC src/cli/parser.cpp)
+add_library(bookstore_cli STATIC src/cli/parser.cpp
+  src/cli/renderer.cpp)
 target_link_libraries(bookstore_cli PUBLIC bookstore_core)
 
 if(BOOKSTORE_ENABLE_SANITIZERS)
