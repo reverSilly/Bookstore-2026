@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <executor/Executor.hpp>
 #include <schema/records.hpp>
+#include <span>
 #include <string_view>
 #include <vector>
 
