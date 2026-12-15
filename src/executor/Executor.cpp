@@ -16,18 +16,6 @@
 
 namespace reverSilly::Bookstore
 {
-void Executor::require_privilege(Privilege p)
-{
-	if(!session.privilege().has(p))
-		throw BusinessError{"have no priviledge"};
-}
-AccountProjection &Executor::exist(UserId const &id)
-{
-	auto &p = pm.get<AccountProjection>();
-	if(p.data.find(id) == p.data.end())
-		throw BusinessError{std::format("user id {} not exist", id.str())};
-	return p;
-}
 void Executor::legal_privilege(Privilege p)
 {
 	if(p != Privilege::Customer && p != Privilege::Owner && p != Privilege::Staff)
@@ -36,7 +24,7 @@ void Executor::legal_privilege(Privilege p)
 
 void Executor::su(UserId const &user, std::optional<Password> const &pw)
 {
-	auto &p = exist(user);
+	auto &p = exist<true>(user);
 	auto acc = p.data.at(user);
 	if(pw)
 	{
@@ -45,7 +33,7 @@ void Executor::su(UserId const &user, std::optional<Password> const &pw)
 	}
 	else
 	{
-		require_privilege(acc.privilege);
+		session.require(acc.privilege);
 		if(session.privilege() == acc.privilege)
 			throw BusinessError{"no password provided, while privilege incorrect"};
 	}
@@ -69,24 +57,25 @@ void Executor::register_user(UserId const &id, Password const &pw, Username cons
 }
 void Executor::passwd(UserId const &uid, std::optional<Password> const &cur, Password const &new_pw)
 {
-	require_privilege({1});
-	auto &p = exist(uid);
+	session.require({Privilege::kCustomerBit});
+	auto &p = exist<true>(uid);
 	auto user = p.data.at(uid);
 	if(cur && *cur != user.password)
 		throw BusinessError{"password incorrect"};
 	if(!cur)
-		require_privilege({4});
+		session.require({Privilege::kOwnerBit});
 	auto aft = user;
 	aft.password = new_pw;
 	push_event(Event::AccountModify{.before = user, .after = aft});
 }
 void Executor::useradd(UserId const &uid, Password const &pw, Privilege pv, Username const &name)
 {
-	require_privilege({2});
-	require_privilege(pv);
+	session.require({Privilege::kStaffBit});
+	session.require(pv);
 	legal_privilege(pv);
 	if(session.privilege() == pv)
 		throw BusinessError{"useradd privilege not enough"};
+	exist<false>(uid);
 	push_event(Event::AccountCreate{.account = {
 										.userid = uid,
 										.password = pw,
@@ -96,7 +85,8 @@ void Executor::useradd(UserId const &uid, Password const &pw, Privilege pv, User
 }
 void Executor::delete_user(UserId const &uid)
 {
-	require_privilege({4});
+	session.require({Privilege::kOwnerBit});
+	exist<true>(uid);
 	if(session.is_logged_in(uid))
 		throw BusinessError{"delete user logged in"};
 	push_event(Event::AccountDelete{.userid = uid});
@@ -107,7 +97,7 @@ namespace
 std::vector<Book> collect(auto &index, BookBodyProjection &data, std::string_view value)
 {
 	std::vector<Book> res;
-	for(auto it = index.find(index.template get<false>(value)); it.k.k == value; ++it)
+	for(auto it = index.find(index.template get<false>(value)); it && it.k.k == value; ++it)
 		res.push_back(data.at(*it));
 	std::ranges::sort(res, [](Book const &a, Book const &b) { return a.isbn < b.isbn; });
 	return res;
@@ -116,7 +106,7 @@ std::vector<Book> collect(auto &index, BookBodyProjection &data, std::string_vie
 
 std::vector<Book> Executor::show_books(BookFilter const &fil)
 {
-	require_privilege({1});
+	session.require({Privilege::kCustomerBit});
 	auto &p = pm.get<BookBodyProjection>();
 	switch(fil.type)
 	{
@@ -144,10 +134,11 @@ std::vector<Book> Executor::show_books(BookFilter const &fil)
 	case BookFilter::Field::Name:
 		return collect(pm.get<NameIndexProjection>().index, p, fil.value);
 	}
+	ensure(false);
 }
 Money Executor::buy(ISBN const &isbn, std::int64_t quantity)
 {
-	require_privilege({1});
+	session.require({Privilege::kCustomerBit});
 	if(quantity <= 0)
 		throw BusinessError{std::format("buy quantity {}<=0", quantity)};
 	auto id = exist<true>(isbn).index.at(isbn);
@@ -161,7 +152,7 @@ Money Executor::buy(ISBN const &isbn, std::int64_t quantity)
 }
 void Executor::select(ISBN const &isbn)
 {
-	require_privilege({2});
+	session.require({Privilege::kStaffBit});
 	auto &pi = pm.get<IsbnIndexProjection>();
 	ObjectID id;
 	if(auto it = pi.index.find(isbn); it != pi.index.end())
@@ -175,7 +166,7 @@ void Executor::select(ISBN const &isbn)
 }
 void Executor::modify(BookPatch const &bp)
 {
-	require_privilege({2});
+	session.require({Privilege::kStaffBit});
 	if(bp.empty())
 		throw BusinessError{"no field modified"};
 	if(!session.selected())
@@ -190,6 +181,7 @@ void Executor::modify(BookPatch const &bp)
 		exist<false>(*bp.isbn);
 		if(*bp.isbn == book.isbn)
 			throw BusinessError{"modify book isbn same"};
+		book.isbn = *bp.isbn;
 	}
 	if(bp.keyword)
 		book.keyword = *bp.keyword;
@@ -205,7 +197,7 @@ void Executor::modify(BookPatch const &bp)
 }
 void Executor::import_book(std::int64_t quantity, Money total_cost)
 {
-	require_privilege({2});
+	session.require({Privilege::kStaffBit});
 	if(!session.selected())
 		throw BusinessError{"import book with no book selected"};
 	if(quantity <= 0)
@@ -218,7 +210,7 @@ void Executor::import_book(std::int64_t quantity, Money total_cost)
 
 std::optional<FinancialPrefix> Executor::show_finance(std::optional<std::size_t> n)
 {
-	require_privilege({4});
+	session.require({Privilege::kOwnerBit});
 	auto &p = pm.get<FinanceProjection>();
 	if(!n)
 		return p.sum(0, p.count());
@@ -230,7 +222,7 @@ std::optional<FinancialPrefix> Executor::show_finance(std::optional<std::size_t>
 }
 std::vector<Event> Executor::get_log()
 {
-	require_privilege({4});
+	session.require({Privilege::kOwnerBit});
 	std::vector<Event> res;
 	for(std::size_t i = 0; i < log.size(); ++i)
 		res.push_back(log.data[i]);
