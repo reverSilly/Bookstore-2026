@@ -18,5 +18,5 @@ std::int64_t parse_int(std::string_view);
 Money parse_money(std::string_view);
 
 Executor::BookFilter parse_book_filter(std::string_view);
-Executor::BookPatch parse_book_patch(std::span<std::string_view>);
+Executor::BookPatch parse_book_patch(std::span<std::string_view const>);
 } // namespace reverSilly::Bookstore::cli
