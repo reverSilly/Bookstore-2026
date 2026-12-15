@@ -24,10 +24,10 @@ template <bool space> void check_printable(std::string_view sv)
 {
 	if constexpr(space)
 	{
-		if(!std::ranges::all_of(sv, static_cast<int (*)(int)>(std::isprint)))
+		if(!std::ranges::all_of(sv, [](std::uint8_t x) { return std::isprint(x); }))
 			throw BusinessError{std::format("input should not contain not printable char")};
 	}
-	else if(!std::ranges::all_of(sv, static_cast<int (*)(int)>(std::isgraph)))
+	else if(!std::ranges::all_of(sv, [](std::uint8_t x) { return std::isgraph(x); }))
 		throw BusinessError{std::format("input should not contain not printable char or space")};
 }
 template <class F> void check_len(std::string_view sv)
