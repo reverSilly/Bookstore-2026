@@ -22,7 +22,8 @@ target_include_directories(bookstore_core PUBLIC include)
 target_compile_options(bookstore_core PUBLIC -Wall -Wextra)
 
 add_library(bookstore_cli STATIC src/cli/parser.cpp
-  src/cli/renderer.cpp)
+  src/cli/renderer.cpp
+  src/cli/dispatcher.cpp)
 target_link_libraries(bookstore_cli PUBLIC bookstore_core)
 
 if(BOOKSTORE_ENABLE_SANITIZERS)
@@ -44,4 +45,5 @@ if(BOOKSTORE_ENABLE_TESTS)
 endif()
 
 add_executable(code src/main.cpp)
+target_compile_definitions(code PRIVATE ONLINE_JUDGE)
 target_link_libraries(code PRIVATE bookstore_cli)
