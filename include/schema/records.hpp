@@ -17,7 +17,7 @@ using BookName = FixedString<60>;
 using Author = FixedString<60>;
 using Keyword = FixedString<60>;
 
-using ObjectID = std::int64_t;
+using ObjectID = std::uint64_t;
 
 struct Privilege
 {
