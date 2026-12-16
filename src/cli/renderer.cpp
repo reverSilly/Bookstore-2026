@@ -37,6 +37,7 @@ struct ReplayState
 {
 	std::unordered_map<UserId, Account, Fnv1aHash> users;
 	std::unordered_map<ObjectID, Book> books;
+	FinancialPrefix stat;
 	void apply(Event const &e)
 	{
 		std::visit(
@@ -47,7 +48,14 @@ struct ReplayState
 				[&](Event::AccountDelete const &e) { users.erase(e.userid); },
 				[&](Event::BookCreate const &e) { books.insert({e.book_id, e.book}); },
 				[&](Event::BookModify const &e) { books.insert_or_assign(e.book_id, e.after); },
-				[&](Event::BookStock const &e) { books.at(e.book_id).stock += e.delta_stock; }},
+				[&](Event::BookStock const &e)
+				{
+					books.at(e.book_id).stock += e.delta_stock;
+					if(e.delta_stock > 0)
+						stat.expense = stat.expense + e.amount;
+					if(e.delta_stock < 0)
+						stat.income = stat.income + e.amount;
+				}},
 			e.payload);
 	}
 	template <typename T>
@@ -98,7 +106,7 @@ struct ReplayState
 						   diff(os, "price", e.before.price, e.after.price);
 						   os << '}';
 					   },
-					   [&](Event::BookStock const &e)
+					   [&](Event::BookStock e)
 					   {
 						   if(e.delta_stock <= 0)
 							   os << std::format("Buy: id: {}, number: {}, total price: {}",
@@ -106,6 +114,11 @@ struct ReplayState
 						   else
 							   os << std::format("import: id: {}, number: {}, total cost: {}",
 												 e.book_id, e.delta_stock, e.amount);
+						   auto &book = books.at(e.book_id);
+						   os << std::format("Book: {{ ISBN: {}, Author: {}, Keyword: "
+											 "{}, Name: {}, stock: {}, price: {} }}",
+											 book.isbn.str(), book.author.str(), book.keyword.str(),
+											 book.name.str(), book.stock, book.price);
 					   }},
 			e.payload);
 		os << '\n';
@@ -121,6 +134,8 @@ void render_report_finance(std::ostream &os, std::span<const Event> ev)
 		if(std::holds_alternative<Event::BookStock>(e.payload))
 			r.render_event(os, e);
 	}
+	os << std::format("income:{} expense:{} net profit:{}", r.stat.income, r.stat.expense,
+					  r.stat.income - r.stat.expense);
 }
 void render_report_employee(std::ostream &os, std::span<const Event> ev)
 {
