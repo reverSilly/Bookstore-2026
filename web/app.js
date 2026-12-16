@@ -1,796 +1,1245 @@
-import { api } from './api.js';
-
 const state = {
   session: {
-    current_user: '',
-    current_privilege: 0,
-    selected_id: null,
-    selected_book: null,
     stack: [],
+    current: { user: "", privilege: 0, selected_book_id: null, selected_book: null },
   },
-  view: 'books',
+  tab: "books",
+  authMode: "login",
+  bookFilter: { field: "all", value: "" },
   books: [],
-  logs: [],
-  buyTarget: null,
+  finance: { count: "", empty: false, income: "0.00", income_cents: 0, expense: "0.00", expense_cents: 0 },
+  logs: { events: [], books_by_id: {} },
+  reportTab: "finance",
+  logFilterType: "all",
+  logFilterOp: "",
+  drawerTab: "modify",
+  popoverOpen: false,
 };
 
 const $ = (id) => document.getElementById(id);
 
-function escapeHtml(str) {
-  return String(str ?? '')
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
-    .replaceAll("'", '&#39;');
+function esc(value) {
+  return String(value ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
 }
 
 function formatCents(cents) {
-  const neg = cents < 0;
-  const abs = Math.abs(cents);
-  const whole = Math.floor(abs / 100);
-  const frac = String(abs % 100).padStart(2, '0');
-  return `${neg ? '-' : ''}${whole}.${frac}`;
+  const n = Number(cents || 0);
+  const sign = n < 0 ? "-" : "";
+  const abs = Math.abs(Math.trunc(n));
+  return `${sign}${Math.floor(abs / 100)}.${String(abs % 100).padStart(2, "0")}`;
 }
 
-function toast(message, isError = false) {
-  const el = document.createElement('div');
-  el.className = `toast${isError ? ' error' : ''}`;
-  el.textContent = message;
-  $('toast-container').appendChild(el);
+function toast(msg, isError = false) {
+  const el = document.createElement("div");
+  el.className = `toast${isError ? " error" : ""}`;
+  el.textContent = msg;
+  $("toast-stack").appendChild(el);
   setTimeout(() => el.remove(), 3200);
 }
 
-// ---------- Session & Navigation ----------
-
-function updateSessionUI(session) {
-  state.session = session;
-  const priv = session.current_privilege;
-  const loggedIn = priv > 0;
-
-  $('session-user').textContent = loggedIn ? session.current_user : '未登录';
-  $('session-priv').textContent = `{${priv}}`;
-  $('stack-depth').textContent = `${session.stack.length} 层`;
-  $('stack-actions').hidden = !loggedIn;
-  $('self-passwd-section').hidden = !loggedIn;
-
-  // Stack frames (top to bottom)
-  const stackList = $('stack-list');
-  if (session.stack.length === 0) {
-    stackList.innerHTML = '<div class="muted" style="font-size:12px;">栈空（游客态）</div>';
-  } else {
-    stackList.innerHTML = [...session.stack]
-      .reverse()
-      .map((frame, idx) => {
-        const isTop = idx === 0;
-        const sel = frame.selected_book
-          ? `sel: #${frame.selected_id} (${escapeHtml(frame.selected_book.isbn)})`
-          : 'sel: -';
-        return `
-          <div class="stack-item${isTop ? ' top' : ''}">
-            <span>${escapeHtml(frame.user)} <span class="mono muted">{${frame.privilege}}</span></span>
-            <span class="stack-sel">${sel}</span>
-          </div>
-        `;
-      })
-      .join('');
+async function api(path, options = {}) {
+  const init = {
+    method: options.method || "GET",
+    headers: { "Content-Type": "application/json" },
+  };
+  if (options.body !== undefined) {
+    init.body = JSON.stringify(options.body);
   }
-
-  // Selected book pill
-  const pill = $('selected-pill');
-  if (priv >= 3 && session.selected_book) {
-    pill.hidden = false;
-    $('selected-pill-text').textContent = `#${session.selected_id} ${session.selected_book.isbn}`;
-  } else {
-    pill.hidden = true;
-  }
-
-  // Nav visibility
-  $('main-nav').hidden = !loggedIn;
-  document.querySelectorAll('#main-nav .nav-btn').forEach((btn) => {
-    const minPriv = Number(btn.dataset.minPriv || 1);
-    btn.hidden = priv < minPriv;
-  });
-
-  // Privilege-specific controls
-  $('btn-select-isbn').hidden = priv < 3;
-  $('delete-account-card').hidden = priv < 7;
-
-  // useradd privilege options: strictly lower than current privilege
-  const privSelect = $('useradd-priv');
-  privSelect.innerHTML = '';
-  if (priv > 1) privSelect.add(new Option('{1} 顾客', '1'));
-  if (priv > 3) privSelect.add(new Option('{3} 员工', '3'));
-
-  // Route guard
-  if (!loggedIn) {
-    showView('guest');
-  } else {
-    if (state.view === 'guest') state.view = 'books';
-    if (state.view === 'accounts' && priv < 3) state.view = 'books';
-    if (state.view === 'reports' && priv < 7) state.view = 'books';
-    showView(state.view);
-  }
-}
-
-function showView(name) {
-  state.view = name;
-  $('view-guest').hidden = name !== 'guest';
-  $('view-books').hidden = name !== 'books';
-  $('view-accounts').hidden = name !== 'accounts';
-  $('view-reports').hidden = name !== 'reports';
-
-  document.querySelectorAll('#main-nav .nav-btn').forEach((btn) => {
-    btn.classList.toggle('active', btn.dataset.view === name);
-  });
-
-  if (name === 'books') loadBooks();
-  if (name === 'reports') loadReports();
-}
-
-// ---------- Books ----------
-
-async function loadBooks() {
-  const field = $('search-field').value;
-  const value = $('search-value').value;
+  const res = await fetch(path, init);
+  let data;
   try {
-    const data = await api.getBooks(field, value);
-    state.books = data.books;
-    renderBooks();
-  } catch (err) {
-    toast(err.message, true);
+    data = await res.json();
+  } catch {
+    throw new Error(`HTTP ${res.status}`);
+  }
+  if (!res.ok || data.ok === false) {
+    throw new Error(data.error || `Request failed (${res.status})`);
+  }
+  return data;
+}
+
+async function refreshSession() {
+  const data = await api("/api/session");
+  state.session = { stack: data.stack, current: data.current };
+  const priv = state.session.current.privilege;
+  if (priv === 0) {
+    closeDrawer();
+  } else if (state.tab === "accounts" && priv < 3) {
+    state.tab = "books";
+  } else if (state.tab === "reports" && priv < 7) {
+    state.tab = "books";
   }
 }
 
-function renderBooks() {
-  const tbody = $('books-tbody');
-  const priv = state.session.current_privilege;
-  if (state.books.length === 0) {
-    tbody.innerHTML = '';
-    $('books-empty').hidden = false;
+async function refreshBooks() {
+  if (state.session.current.privilege < 1) {
+    state.books = [];
     return;
   }
-  $('books-empty').hidden = true;
-  tbody.innerHTML = state.books
-    .map((b, idx) => {
-      const kws = b.keyword
-        ? b.keyword
-            .split('|')
-            .filter(Boolean)
-            .map((k) => `<span class="kw-tag">${escapeHtml(k)}</span>`)
-            .join('')
-        : '<span class="muted">-</span>';
-      const manageBtn =
-        priv >= 3
-          ? `<button type="button" class="btn btn-sm" data-manage-idx="${idx}">管理</button>`
-          : '';
-      return `
-        <tr>
-          <td class="mono">${escapeHtml(b.isbn)}</td>
-          <td>${escapeHtml(b.name) || '<span class="muted">-</span>'}</td>
-          <td>${escapeHtml(b.author) || '<span class="muted">-</span>'}</td>
-          <td><div class="kw-list">${kws}</div></td>
-          <td class="num">${escapeHtml(b.price.formatted)}</td>
-          <td class="num">${b.stock}</td>
-          <td class="actions-col">
-            <div class="row-actions">
-              <button type="button" class="btn btn-sm" data-buy-idx="${idx}">购买</button>
-              ${manageBtn}
-            </div>
-          </td>
-        </tr>
-      `;
-    })
-    .join('');
-}
-
-function openBuyModal(book) {
-  state.buyTarget = book;
-  const form = $('buy-form');
-  form.isbn.value = book.isbn;
-  form.quantity.value = '1';
-  $('buy-book-meta').innerHTML = `
-    <div class="strong">${escapeHtml(book.name || '(未命名)')}</div>
-    <div class="mono muted">ISBN: ${escapeHtml(book.isbn)} · 单价: ${escapeHtml(book.price.formatted)} · 库存: ${book.stock}</div>
-  `;
-  updateBuyPreview();
-  $('buy-modal').hidden = false;
-}
-
-function updateBuyPreview() {
-  if (!state.buyTarget) return;
-  const qty = Math.max(0, parseInt($('buy-qty').value || '0', 10));
-  $('buy-total-preview').textContent = formatCents(state.buyTarget.price.cents * qty);
-}
-
-function openDrawer() {
-  const book = state.session.selected_book;
-  if (!book) {
-    toast('当前未选中图书', true);
-    return;
+  const params = new URLSearchParams();
+  params.set("field", state.bookFilter.field);
+  if (state.bookFilter.field !== "all") {
+    params.set("value", state.bookFilter.value);
   }
-  $('drawer-subtitle').textContent = `#${state.session.selected_id} · ${book.isbn} · 库存 ${book.stock}`;
-  const form = $('modify-form');
-  form.isbn.value = book.isbn;
-  form.name.value = book.name;
-  form.author.value = book.author;
-  form.keyword.value = book.keyword;
-  form.price.value = book.price.formatted;
-
-  $('import-form').reset();
-  $('drawer-backdrop').hidden = false;
-  $('book-drawer').hidden = false;
+  const data = await api(`/api/books?${params.toString()}`);
+  state.books = data.books || [];
 }
 
-function closeDrawer() {
-  $('drawer-backdrop').hidden = true;
-  $('book-drawer').hidden = true;
+async function refreshReportsData() {
+  if (state.session.current.privilege < 7) return;
+  const q = state.finance.count !== "" ? `?count=${encodeURIComponent(state.finance.count)}` : "";
+  const [fin, logs] = await Promise.all([api(`/api/finance${q}`), api("/api/logs")]);
+  state.finance = {
+    count: state.finance.count,
+    empty: Boolean(fin.empty),
+    income: fin.income,
+    income_cents: fin.income_cents || 0,
+    expense: fin.expense,
+    expense_cents: fin.expense_cents || 0,
+  };
+  state.logs = {
+    events: logs.events || [],
+    books_by_id: logs.books_by_id || {},
+  };
 }
 
-// ---------- Reports & Logs ----------
-
-async function loadReports() {
-  await Promise.all([loadFinanceSummary(), loadLogs()]);
-}
-
-async function loadFinanceSummary() {
-  const count = $('finance-count').value.trim();
+async function syncAndRender() {
   try {
-    const data = await api.getFinance(count);
-    if (data.empty || !data.summary) {
-      $('metric-income').textContent = '0.00';
-      $('metric-expense').textContent = '0.00';
-      $('metric-net').textContent = '0.00';
-      $('metric-net').className = 'metric-value';
-      return;
+    await refreshSession();
+    if (state.session.current.privilege >= 1 && state.tab === "books") {
+      await refreshBooks();
+    } else if (state.session.current.privilege >= 7 && state.tab === "reports") {
+      await refreshReportsData();
     }
-    const { income, expense } = data.summary;
-    const net = income.cents - expense.cents;
-    $('metric-income').textContent = income.formatted;
-    $('metric-expense').textContent = expense.formatted;
-    $('metric-net').textContent = formatCents(net);
-    $('metric-net').className = `metric-value ${net > 0 ? 'pos' : net < 0 ? 'neg' : ''}`;
   } catch (err) {
     toast(err.message, true);
   }
+  render();
 }
 
-async function loadLogs() {
-  try {
-    const data = await api.getLogs();
-    state.logs = data.events;
-    renderFinanceReport();
-    renderEmployeeReport();
-    renderRawLogs();
-  } catch (err) {
-    toast(err.message, true);
+/* ---------- Topbar & Session Popover ---------- */
+
+function renderTopbar() {
+  const { current, stack } = state.session;
+  const priv = current.privilege;
+
+  const nav = $("main-nav");
+  if (priv === 0) {
+    nav.innerHTML = "";
+  } else {
+    const tabs = [{ id: "books", label: "图书", min: 1 }];
+    if (priv >= 3) tabs.push({ id: "accounts", label: "账户", min: 3 });
+    if (priv >= 7) tabs.push({ id: "reports", label: "报表与日志", min: 7 });
+    nav.innerHTML = tabs
+      .map(
+        (t) =>
+          `<button class="nav-btn${state.tab === t.id ? " active" : ""}" data-tab="${t.id}" type="button">${t.label}</button>`
+      )
+      .join("");
+    nav.querySelectorAll("[data-tab]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        state.tab = btn.dataset.tab;
+        state.popoverOpen = false;
+        await syncAndRender();
+      });
+    });
   }
+
+  const selPill = $("selected-pill");
+  if (priv >= 3 && current.selected_book_id !== null) {
+    const isbn = current.selected_book ? current.selected_book.isbn : `#${current.selected_book_id}`;
+    selPill.textContent = `已选中: ${isbn}`;
+    selPill.classList.remove("hidden");
+  } else {
+    selPill.classList.add("hidden");
+  }
+
+  const userBtn = $("user-btn");
+  if (priv === 0) {
+    userBtn.innerHTML = `<span>Guest</span><span class="priv-badge">{0}</span>`;
+  } else {
+    const depth = stack.length > 1 ? ` · ${stack.length}` : "";
+    userBtn.innerHTML = `<span class="mono">${esc(current.user)}</span><span class="priv-badge">{${priv}}${depth}</span>`;
+  }
+
+  renderPopover();
 }
 
-function renderFinanceReport() {
-  const stockEvents = state.logs.filter((ev) => ev.type === 'BookStock');
-  const tbody = $('finance-tbody');
-
-  if (stockEvents.length === 0) {
-    tbody.innerHTML = '';
-    $('finance-empty').hidden = false;
-    $('finance-chart').innerHTML = '<div class="empty-state">暂无 BookStock 交易事件</div>';
+function renderPopover() {
+  const pop = $("session-popover");
+  if (!state.popoverOpen) {
+    pop.classList.add("hidden");
     return;
   }
+  pop.classList.remove("hidden");
 
-  $('finance-empty').hidden = true;
-  tbody.innerHTML = [...stockEvents]
-    .reverse()
-    .map((ev) => {
-      const p = ev.payload;
-      const isIncome = p.delta_stock < 0;
-      const deltaText = p.delta_stock > 0 ? `+${p.delta_stock}` : `${p.delta_stock}`;
-      const amountSign = isIncome ? '+' : '-';
-      return `
-        <tr>
-          <td class="mono">#${ev.id}</td>
-          <td class="mono">${escapeHtml(ev.operator_id)}</td>
-          <td class="mono">#${p.book_id}</td>
-          <td class="mono">${escapeHtml(p.current_isbn) || '-'}</td>
-          <td class="num">${deltaText}</td>
-          <td class="num ${isIncome ? 'pos' : 'neg'}">${amountSign} ${escapeHtml(p.amount.formatted)}</td>
-        </tr>
-      `;
-    })
-    .join('');
+  const { stack, current } = state.session;
+  const stackHtml =
+    stack.length === 0
+      ? `<div class="muted" style="font-size:12px;">当前登录栈为空 ({0})</div>`
+      : [...stack]
+          .reverse()
+          .map((frame, idx) => {
+            const isTop = idx === 0;
+            const selText =
+              frame.selected_book_id !== null
+                ? `selected #${frame.selected_book_id}${frame.selected_book ? ` (${esc(frame.selected_book.isbn)})` : ""}`
+                : "selected: none";
+            return `
+              <div class="stack-item${isTop ? " top" : ""}">
+                <div class="stack-item-head">
+                  <span class="mono" style="font-weight:500;">${esc(frame.user)}</span>
+                  <span class="priv-badge">{${frame.privilege}}${isTop ? " TOP" : ""}</span>
+                </div>
+                <div class="muted mono" style="font-size:11px;">${selText}</div>
+              </div>
+            `;
+          })
+          .join("");
 
-  renderFinanceSVG(stockEvents);
-}
+  pop.innerHTML = `
+    <div class="popover-section">
+      <div class="popover-title">登录栈 (Session::stack)</div>
+      <div class="stack-list">${stackHtml}</div>
+    </div>
+    <div class="popover-section">
+      <div class="popover-title">压栈登录 (su)</div>
+      <form class="form-stack" id="pop-su-form" style="gap:8px;">
+        <input type="text" name="userid" placeholder="UserID" required />
+        <input type="password" name="password" placeholder="Password (高权限切低权限可留空)" />
+        <button class="btn btn-primary btn-sm" type="submit">su 压栈</button>
+      </form>
+    </div>
+    ${
+      current.privilege >= 1
+        ? `<div class="popover-section row-between">
+            <button class="btn btn-sm" id="pop-passwd-btn" type="button">修改密码</button>
+            <button class="btn btn-danger btn-sm" id="pop-logout-btn" type="button">logout 弹栈</button>
+          </div>`
+        : ""
+    }
+  `;
 
-function renderFinanceSVG(stockEvents) {
-  let cumIn = 0;
-  let cumOut = 0;
-  const points = stockEvents.map((ev) => {
-    if (ev.payload.delta_stock < 0) cumIn += ev.payload.amount.cents;
-    else cumOut += ev.payload.amount.cents;
-    return { id: ev.id, inc: cumIn, exp: cumOut };
+  $("pop-su-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    try {
+      await api("/api/session/su", {
+        method: "POST",
+        body: { userid: fd.get("userid").trim(), password: fd.get("password") },
+      });
+      state.popoverOpen = false;
+      toast("登录成功");
+      await syncAndRender();
+    } catch (err) {
+      toast(err.message, true);
+    }
   });
 
-  const W = 880;
-  const H = 180;
-  const padL = 58;
-  const padR = 18;
-  const padT = 14;
+  if (current.privilege >= 1) {
+    $("pop-logout-btn").addEventListener("click", async () => {
+      try {
+        await api("/api/session/logout", { method: "POST" });
+        state.popoverOpen = false;
+        toast("已退出当前栈顶账户");
+        await syncAndRender();
+      } catch (err) {
+        toast(err.message, true);
+      }
+    });
+    $("pop-passwd-btn").addEventListener("click", () => {
+      state.popoverOpen = false;
+      renderPopover();
+      openPasswdModal(current.user);
+    });
+  }
+}
+
+/* ---------- Views ---------- */
+
+function renderAuthView() {
+  const isLogin = state.authMode === "login";
+  $("app").innerHTML = `
+    <div class="auth-wrap">
+      <div class="card">
+        <div class="row-between" style="margin-bottom:16px;">
+          <div>
+            <h1 class="card-title">${isLogin ? "登录书店系统" : "注册顾客账户"}</h1>
+            <p class="card-desc" style="margin-bottom:0;">${isLogin ? "默认超级管理员 root / sjtu" : "注册权限为 {1} 的新账户"}</p>
+          </div>
+          <div class="segmented">
+            <button type="button" class="${isLogin ? "active" : ""}" data-auth="login">登录</button>
+            <button type="button" class="${!isLogin ? "active" : ""}" data-auth="register">注册</button>
+          </div>
+        </div>
+        ${
+          isLogin
+            ? `<form class="form-stack" id="login-form">
+                <div class="field">
+                  <label>UserID</label>
+                  <input type="text" name="userid" autocomplete="username" required />
+                </div>
+                <div class="field">
+                  <label>Password</label>
+                  <input type="password" name="password" autocomplete="current-password" required />
+                </div>
+                <button class="btn btn-primary" type="submit">su 登录</button>
+              </form>`
+            : `<form class="form-stack" id="register-form">
+                <div class="field">
+                  <label>UserID (字母 / 数字 / 下划线，最多 30 位)</label>
+                  <input type="text" name="userid" required />
+                </div>
+                <div class="field">
+                  <label>Password</label>
+                  <input type="password" name="password" required />
+                </div>
+                <div class="field">
+                  <label>Username</label>
+                  <input type="text" name="username" required />
+                </div>
+                <button class="btn btn-primary" type="submit">register 注册</button>
+              </form>`
+        }
+      </div>
+    </div>
+  `;
+
+  document.querySelectorAll("[data-auth]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.authMode = btn.dataset.auth;
+      render();
+    });
+  });
+
+  if (isLogin) {
+    $("login-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      try {
+        await api("/api/session/su", {
+          method: "POST",
+          body: { userid: fd.get("userid").trim(), password: fd.get("password") },
+        });
+        toast("登录成功");
+        await syncAndRender();
+      } catch (err) {
+        toast(err.message, true);
+      }
+    });
+  } else {
+    $("register-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      try {
+        await api("/api/accounts/register", {
+          method: "POST",
+          body: {
+            userid: fd.get("userid").trim(),
+            password: fd.get("password"),
+            username: fd.get("username"),
+          },
+        });
+        toast("注册成功，请登录");
+        state.authMode = "login";
+        render();
+      } catch (err) {
+        toast(err.message, true);
+      }
+    });
+  }
+}
+
+function renderBooksView() {
+  const priv = state.session.current.privilege;
+  const rows =
+    state.books.length === 0
+      ? `<tr><td colspan="7" class="empty-state">无符合条件的图书记录</td></tr>`
+      : state.books
+          .map((b) => {
+            const kws = b.keyword
+              ? b.keyword
+                  .split("|")
+                  .map((k) => `<span class="kw">${esc(k)}</span>`)
+                  .join("")
+              : `<span class="muted">-</span>`;
+            return `
+              <tr>
+                <td class="mono">${esc(b.isbn)}</td>
+                <td>${esc(b.name) || '<span class="muted">-</span>'}</td>
+                <td>${esc(b.author) || '<span class="muted">-</span>'}</td>
+                <td><div class="kw-list">${kws}</div></td>
+                <td class="right mono">${esc(b.price)}</td>
+                <td class="right mono">${b.stock}</td>
+                <td class="right">
+                  <div class="row" style="justify-content:flex-end;gap:6px;">
+                    <button class="btn btn-sm" data-buy="${esc(b.isbn)}" type="button">购买</button>
+                    ${
+                      priv >= 3
+                        ? `<button class="btn btn-sm" data-manage="${esc(b.isbn)}" type="button">管理</button>`
+                        : ""
+                    }
+                  </div>
+                </td>
+              </tr>
+            `;
+          })
+          .join("");
+
+  $("app").innerHTML = `
+    <div class="toolbar">
+      <form class="search-group" id="book-search-form">
+        <select name="field" id="search-field">
+          <option value="all"${state.bookFilter.field === "all" ? " selected" : ""}>全部</option>
+          <option value="isbn"${state.bookFilter.field === "isbn" ? " selected" : ""}>ISBN</option>
+          <option value="name"${state.bookFilter.field === "name" ? " selected" : ""}>书名</option>
+          <option value="author"${state.bookFilter.field === "author" ? " selected" : ""}>作者</option>
+          <option value="keyword"${state.bookFilter.field === "keyword" ? " selected" : ""}>关键词</option>
+        </select>
+        <input
+          type="text"
+          name="value"
+          id="search-value"
+          value="${esc(state.bookFilter.value)}"
+          placeholder="${state.bookFilter.field === "all" ? "显示全部图书" : "输入精确匹配值"}"
+          ${state.bookFilter.field === "all" ? "disabled" : ""}
+        />
+        <button class="btn" type="submit">检索</button>
+      </form>
+      ${
+        priv >= 3
+          ? `<button class="btn btn-primary" id="select-isbn-btn" type="button">+ select ISBN</button>`
+          : ""
+      }
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>ISBN</th>
+            <th>书名</th>
+            <th>作者</th>
+            <th>关键词</th>
+            <th class="right">单价</th>
+            <th class="right">库存</th>
+            <th class="right">操作</th>
+          </tr>
+        </thead>
+        <tbody>${rows}</tbody>
+      </table>
+    </div>
+  `;
+
+  $("search-field").addEventListener("change", async (e) => {
+    state.bookFilter.field = e.target.value;
+    if (state.bookFilter.field === "all") {
+      state.bookFilter.value = "";
+      await syncAndRender();
+    } else {
+      render();
+      $("search-value").focus();
+    }
+  });
+
+  $("book-search-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    state.bookFilter.field = $("search-field").value;
+    state.bookFilter.value = $("search-value").value;
+    await syncAndRender();
+  });
+
+  if (priv >= 3) {
+    $("select-isbn-btn").addEventListener("click", () => openSelectIsbnModal());
+  }
+
+  document.querySelectorAll("[data-buy]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const book = state.books.find((x) => x.isbn === btn.dataset.buy);
+      if (book) openBuyModal(book);
+    });
+  });
+
+  document.querySelectorAll("[data-manage]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      try {
+        await api("/api/books/select", { method: "POST", body: { isbn: btn.dataset.manage } });
+        await refreshSession();
+        state.drawerTab = "modify";
+        renderTopbar();
+        openBookDrawer();
+      } catch (err) {
+        toast(err.message, true);
+      }
+    });
+  });
+}
+
+function renderAccountsView() {
+  const priv = state.session.current.privilege;
+  const privOptions =
+    priv >= 7
+      ? `<option value="1">1 (Customer)</option><option value="3">3 (Staff)</option>`
+      : `<option value="1">1 (Customer)</option>`;
+
+  $("app").innerHTML = `
+    <div class="grid-2">
+      <div class="card">
+        <h2 class="card-title">创建账户 (useradd)</h2>
+        <p class="card-desc">只能创建权限严格低于当前登录账户 ({${priv}}) 的账户。</p>
+        <form class="form-stack" id="useradd-form">
+          <div class="field">
+            <label>UserID</label>
+            <input type="text" name="userid" required />
+          </div>
+          <div class="field">
+            <label>Password</label>
+            <input type="password" name="password" required />
+          </div>
+          <div class="field">
+            <label>Username</label>
+            <input type="text" name="username" required />
+          </div>
+          <div class="field">
+            <label>Privilege</label>
+            <select name="privilege">${privOptions}</select>
+          </div>
+          <button class="btn btn-primary" type="submit">创建账户</button>
+        </form>
+      </div>
+
+      <div class="form-stack" style="gap:16px;">
+        <div class="card">
+          <h2 class="card-title">修改密码 (passwd)</h2>
+          <p class="card-desc">${priv >= 7 ? "当前为 {7} 权限，可省略 CurrentPassword。" : "需要验证 CurrentPassword。"}</p>
+          <form class="form-stack" id="passwd-form">
+            <div class="field">
+              <label>UserID</label>
+              <input type="text" name="userid" required />
+            </div>
+            <div class="field">
+              <label>CurrentPassword${priv >= 7 ? " (可选)" : ""}</label>
+              <input type="password" name="current_password" ${priv >= 7 ? "" : "required"} />
+            </div>
+            <div class="field">
+              <label>NewPassword</label>
+              <input type="password" name="new_password" required />
+            </div>
+            <button class="btn" type="submit">更新密码</button>
+          </form>
+        </div>
+
+        ${
+          priv >= 7
+            ? `<div class="card">
+                <h2 class="card-title">删除账户 (delete)</h2>
+                <p class="card-desc">仅 {7} 可用，且目标账户不能位于当前登录栈中。</p>
+                <form class="row" id="delete-user-form">
+                  <input type="text" name="userid" placeholder="UserID" required />
+                  <button class="btn btn-danger" type="submit">删除</button>
+                </form>
+              </div>`
+            : ""
+        }
+      </div>
+    </div>
+  `;
+
+  $("useradd-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    try {
+      await api("/api/accounts", {
+        method: "POST",
+        body: {
+          userid: fd.get("userid").trim(),
+          password: fd.get("password"),
+          username: fd.get("username"),
+          privilege: Number(fd.get("privilege")),
+        },
+      });
+      e.target.reset();
+      toast("账户已创建");
+    } catch (err) {
+      toast(err.message, true);
+    }
+  });
+
+  $("passwd-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    try {
+      await api("/api/accounts/passwd", {
+        method: "PUT",
+        body: {
+          userid: fd.get("userid").trim(),
+          current_password: fd.get("current_password"),
+          new_password: fd.get("new_password"),
+        },
+      });
+      e.target.reset();
+      toast("密码已修改");
+    } catch (err) {
+      toast(err.message, true);
+    }
+  });
+
+  if (priv >= 7) {
+    $("delete-user-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      const uid = fd.get("userid").trim();
+      try {
+        await api(`/api/accounts/${encodeURIComponent(uid)}`, { method: "DELETE" });
+        e.target.reset();
+        toast(`已删除账户 ${uid}`);
+      } catch (err) {
+        toast(err.message, true);
+      }
+    });
+  }
+}
+
+function buildFinanceChartSvg(stockEvents) {
+  if (stockEvents.length === 0) {
+    return `<div class="empty-state" style="padding:24px;">暂无 BookStock 交易事件</div>`;
+  }
+  const w = 880;
+  const h = 170;
+  const padL = 56;
+  const padR = 16;
+  const padT = 16;
   const padB = 26;
-  const plotW = W - padL - padR;
-  const plotH = H - padT - padB;
+  const plotW = w - padL - padR;
+  const plotH = h - padT - padB;
+
+  let inc = 0;
+  let exp = 0;
+  const points = [{ label: "#0", inc: 0, exp: 0 }];
+  for (const ev of stockEvents) {
+    if (ev.payload.delta_stock < 0) inc += ev.payload.amount_cents;
+    else if (ev.payload.delta_stock > 0) exp += ev.payload.amount_cents;
+    points.push({ label: `#${ev.id}`, inc, exp });
+  }
 
   const maxVal = Math.max(100, ...points.map((p) => Math.max(p.inc, p.exp)));
-  const xAt = (i) =>
-    points.length === 1 ? padL + plotW / 2 : padL + (i / (points.length - 1)) * plotW;
-  const yAt = (v) => padT + plotH - (v / maxVal) * plotH;
+  const xOf = (i) => padL + (points.length === 1 ? 0 : (i / (points.length - 1)) * plotW);
+  const yOf = (v) => padT + plotH - (v / maxVal) * plotH;
 
-  const toPolyline = (key) =>
-    points.map((p, i) => `${xAt(i).toFixed(1)},${yAt(p[key]).toFixed(1)}`).join(' ');
+  const incPath = points.map((p, i) => `${i === 0 ? "M" : "L"}${xOf(i).toFixed(1)},${yOf(p.inc).toFixed(1)}`).join(" ");
+  const expPath = points.map((p, i) => `${i === 0 ? "M" : "L"}${xOf(i).toFixed(1)},${yOf(p.exp).toFixed(1)}`).join(" ");
 
-  const gridLines = [0, 0.5, 1]
-    .map((ratio) => {
-      const val = Math.round(maxVal * ratio);
-      const y = yAt(val).toFixed(1);
-      return `
-        <line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="#e5e7eb" stroke-dasharray="3,3" />
-        <text x="${padL - 8}" y="${Number(y) + 4}" text-anchor="end" fill="#6b7280" font-size="11" font-family="monospace">${formatCents(val)}</text>
-      `;
-    })
-    .join('');
+  const midVal = Math.round(maxVal / 2);
+  const lastLabel = points[points.length - 1].label;
 
-  const firstId = points[0].id;
-  const lastId = points[points.length - 1].id;
-
-  $('finance-chart').innerHTML = `
-    <svg viewBox="0 0 ${W} ${H}" width="100%" height="180" role="img" aria-label="收支累计趋势">
-      ${gridLines}
-      <polyline fill="none" stroke="#15803d" stroke-width="2" points="${toPolyline('inc')}" />
-      <polyline fill="none" stroke="#b91c1c" stroke-width="2" points="${toPolyline('exp')}" />
-      ${points
-        .map(
-          (p, i) => `
-          <circle cx="${xAt(i).toFixed(1)}" cy="${yAt(p.inc).toFixed(1)}" r="3" fill="#15803d" />
-          <circle cx="${xAt(i).toFixed(1)}" cy="${yAt(p.exp).toFixed(1)}" r="3" fill="#b91c1c" />
-        `
-        )
-        .join('')}
-      <text x="${padL}" y="${H - 6}" fill="#6b7280" font-size="11" font-family="monospace">#${firstId}</text>
-      <text x="${W - padR}" y="${H - 6}" text-anchor="end" fill="#6b7280" font-size="11" font-family="monospace">#${lastId}</text>
+  return `
+    <svg class="chart-svg" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none">
+      <line x1="${padL}" y1="${padT}" x2="${w - padR}" y2="${padT}" stroke="#f3f4f6" />
+      <line x1="${padL}" y1="${yOf(midVal)}" x2="${w - padR}" y2="${yOf(midVal)}" stroke="#f3f4f6" />
+      <line x1="${padL}" y1="${padT + plotH}" x2="${w - padR}" y2="${padT + plotH}" stroke="#e5e7eb" />
+      <text x="${padL - 8}" y="${padT + 4}" text-anchor="end" font-size="11" fill="#9ca3af">${formatCents(maxVal)}</text>
+      <text x="${padL - 8}" y="${yOf(midVal) + 4}" text-anchor="end" font-size="11" fill="#9ca3af">${formatCents(midVal)}</text>
+      <text x="${padL - 8}" y="${padT + plotH + 4}" text-anchor="end" font-size="11" fill="#9ca3af">0.00</text>
+      <text x="${padL}" y="${h - 6}" text-anchor="start" font-size="11" fill="#9ca3af">#0</text>
+      <text x="${w - padR}" y="${h - 6}" text-anchor="end" font-size="11" fill="#9ca3af">${esc(lastLabel)}</text>
+      <path d="${incPath}" fill="none" stroke="#15803d" stroke-width="2" />
+      <path d="${expPath}" fill="none" stroke="#b91c1c" stroke-width="2" />
     </svg>
   `;
 }
 
-function renderEmployeeReport() {
-  const byOp = new Map();
-  for (const ev of state.logs) {
-    const op = ev.operator_id || '(system)';
-    if (!byOp.has(op)) {
-      byOp.set(op, { op, total: 0, account: 0, book: 0, stockIn: 0, stockOut: 0 });
-    }
-    const row = byOp.get(op);
-    row.total += 1;
-    if (ev.type.startsWith('Account')) row.account += 1;
-    else if (ev.type === 'BookCreate' || ev.type === 'BookModify') row.book += 1;
-    else if (ev.type === 'BookStock') {
-      if (ev.payload.delta_stock > 0) row.stockIn += 1;
-      else row.stockOut += 1;
-    }
-  }
-
-  const rows = [...byOp.values()].sort((a, b) => b.total - a.total);
-  const tbody = $('employee-tbody');
-  if (rows.length === 0) {
-    tbody.innerHTML = '';
-    $('employee-empty').hidden = false;
-    return;
-  }
-  $('employee-empty').hidden = true;
-  tbody.innerHTML = rows
-    .map(
-      (r) => `
-      <tr>
-        <td class="mono strong">${escapeHtml(r.op)}</td>
-        <td class="num">${r.total}</td>
-        <td class="num">${r.account}</td>
-        <td class="num">${r.book}</td>
-        <td class="num">${r.stockIn}</td>
-        <td class="num">${r.stockOut}</td>
-      </tr>
-    `
-    )
-    .join('');
-}
-
-function formatEventPayload(ev) {
+function formatEventDetail(ev, booksById) {
   const p = ev.payload;
+  const bookRef = (bid) => {
+    const b = booksById[String(bid)];
+    return b ? `#${bid} (${esc(b.isbn)})` : `#${bid}`;
+  };
+
   switch (ev.type) {
-    case 'AccountCreate':
-      return `userid=${p.account.userid}, username=${p.account.username}, privilege={${p.account.privilege}}`;
-    case 'AccountModify':
-      return `userid=${p.after.userid}${p.password_changed ? ', password updated' : ''}`;
-    case 'AccountDelete':
-      return `userid=${p.userid}`;
-    case 'BookCreate':
-      return `book_id=#${p.book_id}, isbn=${p.book.isbn}`;
-    case 'BookModify': {
-      const diffs = [];
-      for (const k of ['isbn', 'name', 'author', 'keyword']) {
-        if (p.before[k] !== p.after[k]) diffs.push(`${k}: "${p.before[k]}" -> "${p.after[k]}"`);
-      }
-      if (p.before.price.cents !== p.after.price.cents) {
-        diffs.push(`price: ${p.before.price.formatted} -> ${p.after.price.formatted}`);
-      }
-      return `book_id=#${p.book_id}` + (diffs.length ? `, ${diffs.join('; ')}` : '');
+    case "AccountCreate":
+      return `userid=${esc(p.account.userid)}, username=${esc(p.account.username)}, privilege={${p.account.privilege}}`;
+    case "AccountModify": {
+      const parts = [`userid=${esc(p.after.userid)}`];
+      if (p.before.username !== p.after.username)
+        parts.push(`username: ${esc(p.before.username)} -> ${esc(p.after.username)}`);
+      if (p.before.privilege !== p.after.privilege)
+        parts.push(`privilege: {${p.before.privilege}} -> {${p.after.privilege}}`);
+      if (p.password_changed) parts.push("password updated");
+      return parts.join(", ");
     }
-    case 'BookStock': {
-      const delta = p.delta_stock > 0 ? `+${p.delta_stock}` : `${p.delta_stock}`;
-      const isbnNote = p.current_isbn ? ` (${p.current_isbn})` : '';
-      return `book_id=#${p.book_id}${isbnNote}, delta_stock=${delta}, amount=${p.amount.formatted}`;
+    case "AccountDelete":
+      return `userid=${esc(p.userid)}`;
+    case "BookCreate":
+      return `book ${bookRef(p.book_id)}, isbn=${esc(p.book.isbn)}`;
+    case "BookModify": {
+      const diffs = [];
+      for (const k of ["isbn", "name", "author", "keyword", "price"]) {
+        if (p.before[k] !== p.after[k]) {
+          diffs.push(`${k}: "${esc(p.before[k])}" -> "${esc(p.after[k])}"`);
+        }
+      }
+      return `book ${bookRef(p.book_id)} | ${diffs.join("; ") || "no visible diff"}`;
+    }
+    case "BookStock": {
+      const sign = p.delta_stock > 0 ? "+" : "";
+      return `book ${bookRef(p.book_id)}, delta_stock=${sign}${p.delta_stock}, amount=${esc(p.amount)}`;
     }
     default:
-      return JSON.stringify(p);
+      return esc(JSON.stringify(p));
   }
 }
 
-function renderRawLogs() {
-  const typeFilter = $('log-type-filter').value;
-  const opFilter = $('log-op-filter').value.trim().toLowerCase();
+function renderReportsView() {
+  const { finance, logs } = state;
+  const events = logs.events;
+  const booksById = logs.books_by_id;
+  const netCents = (finance.income_cents || 0) - (finance.expense_cents || 0);
 
-  const filtered = state.logs.filter((ev) => {
-    if (typeFilter && ev.type !== typeFilter) return false;
-    if (opFilter && !ev.operator_id.toLowerCase().includes(opFilter)) return false;
-    return true;
-  });
+  let bodyHtml = "";
+  if (state.reportTab === "finance") {
+    const stockEvents = events.filter((e) => e.type === "BookStock");
+    const rows =
+      stockEvents.length === 0
+        ? `<tr><td colspan="5" class="empty-state">暂无 BookStock 财务记录</td></tr>`
+        : [...stockEvents]
+            .reverse()
+            .map((ev) => {
+              const p = ev.payload;
+              const isIncome = p.delta_stock < 0;
+              const b = booksById[String(p.book_id)];
+              return `
+                <tr>
+                  <td class="mono">#${ev.id}</td>
+                  <td class="mono">${esc(ev.operator_id || "-")}</td>
+                  <td class="mono">#${p.book_id}${b ? ` (${esc(b.isbn)})` : ""}</td>
+                  <td class="right mono">${p.delta_stock > 0 ? `+${p.delta_stock}` : p.delta_stock}</td>
+                  <td class="right mono ${isIncome ? "pos" : "neg"}">${isIncome ? "+" : "-"} ${esc(p.amount)}</td>
+                </tr>
+              `;
+            })
+            .join("");
 
-  const tbody = $('log-tbody');
-  if (filtered.length === 0) {
-    tbody.innerHTML = '';
-    $('log-empty').hidden = false;
-    return;
+    bodyHtml = `
+      <div class="chart-card">
+        <div class="row-between" style="margin-bottom:8px;">
+          <span style="font-size:13px;font-weight:500;">累计收支趋势（按 Event #id）</span>
+          <div class="row" style="font-size:12px;">
+            <span class="pos">● 收入 (delta_stock &lt; 0)</span>
+            <span class="neg">● 支出 (delta_stock &gt; 0)</span>
+          </div>
+        </div>
+        ${buildFinanceChartSvg(stockEvents)}
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Event</th>
+              <th>operator_id</th>
+              <th>book_id (ISBN)</th>
+              <th class="right">delta_stock</th>
+              <th class="right">amount</th>
+            </tr>
+          </thead>
+          <tbody>${rows}</tbody>
+        </table>
+      </div>
+    `;
+  } else if (state.reportTab === "employee") {
+    const stats = new Map();
+    for (const ev of events) {
+      const op = ev.operator_id || "(system)";
+      if (!stats.has(op)) {
+        stats.set(op, {
+          operator: op,
+          total: 0,
+          BookCreate: 0,
+          BookModify: 0,
+          BookStock: 0,
+          Account: 0,
+        });
+      }
+      const s = stats.get(op);
+      s.total += 1;
+      if (ev.type === "BookCreate") s.BookCreate += 1;
+      else if (ev.type === "BookModify") s.BookModify += 1;
+      else if (ev.type === "BookStock") s.BookStock += 1;
+      else s.Account += 1;
+    }
+    const list = [...stats.values()].sort((a, b) => b.total - a.total);
+    const rows =
+      list.length === 0
+        ? `<tr><td colspan="6" class="empty-state">暂无操作记录</td></tr>`
+        : list
+            .map(
+              (s) => `
+                <tr>
+                  <td class="mono">${esc(s.operator)}</td>
+                  <td class="right mono">${s.total}</td>
+                  <td class="right mono">${s.BookCreate}</td>
+                  <td class="right mono">${s.BookModify}</td>
+                  <td class="right mono">${s.BookStock}</td>
+                  <td class="right mono">${s.Account}</td>
+                </tr>
+              `
+            )
+            .join("");
+
+    bodyHtml = `
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>operator_id</th>
+              <th class="right">总事件数</th>
+              <th class="right">BookCreate</th>
+              <th class="right">BookModify</th>
+              <th class="right">BookStock</th>
+              <th class="right">Account*</th>
+            </tr>
+          </thead>
+          <tbody>${rows}</tbody>
+        </table>
+      </div>
+    `;
+  } else {
+    const filtered = [...events]
+      .reverse()
+      .filter((ev) => state.logFilterType === "all" || ev.type === state.logFilterType)
+      .filter(
+        (ev) =>
+          !state.logFilterOp ||
+          (ev.operator_id || "").toLowerCase().includes(state.logFilterOp.toLowerCase())
+      );
+
+    const rows =
+      filtered.length === 0
+        ? `<tr><td colspan="4" class="empty-state">无匹配的日志事件</td></tr>`
+        : filtered
+            .map(
+              (ev) => `
+                <tr>
+                  <td class="mono">#${ev.id}</td>
+                  <td class="mono">${esc(ev.operator_id || "-")}</td>
+                  <td><span class="tag">${esc(ev.type)}</span></td>
+                  <td class="mono" style="font-size:12px;">${formatEventDetail(ev, booksById)}</td>
+                </tr>
+              `
+            )
+            .join("");
+
+    bodyHtml = `
+      <div class="toolbar" style="margin-bottom:12px;">
+        <div class="row" style="flex-wrap:wrap;">
+          <select id="log-type-filter" style="width:160px;">
+            <option value="all"${state.logFilterType === "all" ? " selected" : ""}>全部事件类型</option>
+            <option value="AccountCreate"${state.logFilterType === "AccountCreate" ? " selected" : ""}>AccountCreate</option>
+            <option value="AccountModify"${state.logFilterType === "AccountModify" ? " selected" : ""}>AccountModify</option>
+            <option value="AccountDelete"${state.logFilterType === "AccountDelete" ? " selected" : ""}>AccountDelete</option>
+            <option value="BookCreate"${state.logFilterType === "BookCreate" ? " selected" : ""}>BookCreate</option>
+            <option value="BookModify"${state.logFilterType === "BookModify" ? " selected" : ""}>BookModify</option>
+            <option value="BookStock"${state.logFilterType === "BookStock" ? " selected" : ""}>BookStock</option>
+          </select>
+          <input
+            type="text"
+            id="log-op-filter"
+            value="${esc(state.logFilterOp)}"
+            placeholder="按 operator_id 筛选"
+            style="width:180px;"
+          />
+        </div>
+        <span class="muted" style="font-size:12px;">共 ${filtered.length} / ${events.length} 条事件</span>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>#id</th>
+              <th>operator_id</th>
+              <th>type</th>
+              <th>payload</th>
+            </tr>
+          </thead>
+          <tbody>${rows}</tbody>
+        </table>
+      </div>
+    `;
   }
-  $('log-empty').hidden = true;
-  tbody.innerHTML = [...filtered]
-    .reverse()
-    .map(
-      (ev) => `
-      <tr>
-        <td class="mono">#${ev.id}</td>
-        <td class="mono">${escapeHtml(ev.operator_id) || '<span class="muted">(init)</span>'}</td>
-        <td><span class="event-badge">${escapeHtml(ev.type)}</span></td>
-        <td class="payload-cell">${escapeHtml(formatEventPayload(ev))}</td>
-      </tr>
-    `
-    )
-    .join('');
-}
 
-// ---------- Event Listeners ----------
+  $("app").innerHTML = `
+    <div class="metrics-grid">
+      <div class="metric-card">
+        <div class="metric-label">收入 (show finance)</div>
+        <div class="metric-value pos">${finance.empty ? "-" : `+ ${esc(finance.income)}`}</div>
+      </div>
+      <div class="metric-card">
+        <div class="metric-label">支出 (show finance)</div>
+        <div class="metric-value neg">${finance.empty ? "-" : `- ${esc(finance.expense)}`}</div>
+      </div>
+      <div class="metric-card">
+        <div class="metric-label">净额</div>
+        <div class="metric-value">${finance.empty ? "-" : formatCents(netCents)}</div>
+      </div>
+    </div>
 
-function bindEvents() {
-  // Top nav
-  document.querySelectorAll('#main-nav .nav-btn').forEach((btn) => {
-    btn.addEventListener('click', () => showView(btn.dataset.view));
-  });
+    <div class="toolbar">
+      <div class="segmented">
+        <button type="button" class="${state.reportTab === "finance" ? "active" : ""}" data-rtab="finance">report finance</button>
+        <button type="button" class="${state.reportTab === "employee" ? "active" : ""}" data-rtab="employee">report employee</button>
+        <button type="button" class="${state.reportTab === "log" ? "active" : ""}" data-rtab="log">log</button>
+      </div>
+      <form class="row" id="finance-count-form">
+        <input
+          type="text"
+          name="count"
+          value="${esc(state.finance.count)}"
+          placeholder="最近 Count 笔（空=全部）"
+          style="width:190px;"
+        />
+        <button class="btn" type="submit">查询</button>
+      </form>
+    </div>
 
-  // Session popover toggle
-  $('session-btn').addEventListener('click', (e) => {
-    e.stopPropagation();
-    $('session-popover').hidden = !$('session-popover').hidden;
-  });
-  document.addEventListener('click', (e) => {
-    if (!$('session-popover').contains(e.target) && e.target !== $('session-btn')) {
-      $('session-popover').hidden = true;
-    }
-  });
+    ${bodyHtml}
+  `;
 
-  // Popover actions
-  $('su-form').addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const fd = new FormData(e.target);
-    try {
-      const data = await api.su(fd.get('userid'), fd.get('password') || null);
-      e.target.reset();
-      $('session-popover').hidden = true;
-      updateSessionUI(data.session);
-      toast(`已切换到 ${data.session.current_user}`);
-    } catch (err) {
-      toast(err.message, true);
-    }
-  });
-
-  $('btn-logout').addEventListener('click', async () => {
-    try {
-      const data = await api.logout();
-      $('session-popover').hidden = true;
-      closeDrawer();
-      updateSessionUI(data.session);
-      toast('已弹栈登出');
-    } catch (err) {
-      toast(err.message, true);
-    }
-  });
-
-  $('btn-clear-stack').addEventListener('click', async () => {
-    try {
-      const data = await api.clearSession();
-      $('session-popover').hidden = true;
-      closeDrawer();
-      updateSessionUI(data.session);
-      toast('已清空登录栈');
-    } catch (err) {
-      toast(err.message, true);
-    }
-  });
-
-  $('btn-open-passwd').addEventListener('click', () => {
-    $('session-popover').hidden = true;
-    const form = $('quick-passwd-form');
-    form.reset();
-    form.userid.value = state.session.current_user;
-    $('passwd-modal').hidden = false;
-  });
-
-  // Guest tabs
-  document.querySelectorAll('#guest-tabs .seg-btn').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      document.querySelectorAll('#guest-tabs .seg-btn').forEach((b) => b.classList.remove('active'));
-      btn.classList.add('active');
-      const isLogin = btn.dataset.tab === 'login';
-      $('guest-login-form').hidden = !isLogin;
-      $('guest-register-form').hidden = isLogin;
+  document.querySelectorAll("[data-rtab]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.reportTab = btn.dataset.rtab;
+      render();
     });
   });
 
-  $('guest-login-form').addEventListener('submit', async (e) => {
+  $("finance-count-form").addEventListener("submit", async (e) => {
     e.preventDefault();
-    const fd = new FormData(e.target);
+    const raw = new FormData(e.target).get("count").trim();
+    const prev = state.finance.count;
+    state.finance.count = raw;
     try {
-      const data = await api.su(fd.get('userid'), fd.get('password'));
-      e.target.reset();
-      updateSessionUI(data.session);
-      toast(`欢迎，${data.session.current_user}`);
+      await refreshReportsData();
+      render();
     } catch (err) {
+      state.finance.count = prev;
       toast(err.message, true);
     }
   });
 
-  $('guest-register-form').addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const fd = new FormData(e.target);
-    try {
-      await api.register(fd.get('userid'), fd.get('password'), fd.get('username'));
-      e.target.reset();
-      toast('注册成功，请登录');
-      document.querySelector('#guest-tabs .seg-btn[data-tab="login"]').click();
-    } catch (err) {
-      toast(err.message, true);
+  if (state.reportTab === "log") {
+    $("log-type-filter").addEventListener("change", (e) => {
+      state.logFilterType = e.target.value;
+      render();
+    });
+    $("log-op-filter").addEventListener("input", (e) => {
+      state.logFilterOp = e.target.value;
+      render();
+    });
+  }
+}
+
+/* ---------- Book Management Drawer ---------- */
+
+function openBookDrawer() {
+  const { selected_book_id, selected_book } = state.session.current;
+  if (selected_book_id === null || !selected_book) return;
+
+  const isMod = state.drawerTab === "modify";
+  const drawer = $("book-drawer");
+  drawer.innerHTML = `
+    <div class="row-between">
+      <div>
+        <div class="card-title">管理选中图书</div>
+        <div class="muted mono" style="font-size:12px;">#${selected_book_id} · ${esc(selected_book.isbn)} · 库存 ${selected_book.stock}</div>
+      </div>
+      <button class="btn btn-sm" id="drawer-close" type="button">关闭</button>
+    </div>
+
+    <div class="segmented" style="align-self:flex-start;">
+      <button type="button" class="${isMod ? "active" : ""}" data-dtab="modify">编辑信息 (modify)</button>
+      <button type="button" class="${!isMod ? "active" : ""}" data-dtab="import">图书进货 (import)</button>
+    </div>
+
+    ${
+      isMod
+        ? `<form class="form-stack" id="modify-book-form">
+            <div class="field">
+              <label>ISBN (仅在需要更改时修改)</label>
+              <input type="text" name="isbn" value="${esc(selected_book.isbn)}" />
+            </div>
+            <div class="field">
+              <label>书名 (name)</label>
+              <input type="text" name="name" value="${esc(selected_book.name)}" />
+            </div>
+            <div class="field">
+              <label>作者 (author)</label>
+              <input type="text" name="author" value="${esc(selected_book.author)}" />
+            </div>
+            <div class="field">
+              <label>关键词 (keyword，用 | 分隔且不可重复)</label>
+              <input type="text" name="keyword" value="${esc(selected_book.keyword)}" />
+            </div>
+            <div class="field">
+              <label>单价 (price，最多两位小数)</label>
+              <input type="text" name="price" value="${esc(selected_book.price)}" />
+            </div>
+            <button class="btn btn-primary" type="submit">保存变更</button>
+          </form>`
+        : `<form class="form-stack" id="import-book-form">
+            <div class="field">
+              <label>进货数量 (Quantity，正整数)</label>
+              <input type="number" name="quantity" min="1" step="1" required />
+            </div>
+            <div class="field">
+              <label>交易总额 (TotalCost，正数，最多两位小数)</label>
+              <input type="text" name="total_cost" placeholder="例如 120.00" required />
+            </div>
+            <button class="btn btn-primary" type="submit">确认进货</button>
+          </form>`
     }
+  `;
+
+  $("drawer-overlay").classList.remove("hidden");
+  drawer.classList.remove("hidden");
+  drawer.setAttribute("aria-hidden", "false");
+
+  $("drawer-close").addEventListener("click", closeDrawer);
+  drawer.querySelectorAll("[data-dtab]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.drawerTab = btn.dataset.dtab;
+      openBookDrawer();
+    });
   });
 
-  // Book search
-  $('search-field').addEventListener('change', (e) => {
-    const isAll = e.target.value === 'all';
-    $('search-value').disabled = isAll;
-    if (isAll) {
-      $('search-value').value = '';
-      loadBooks();
-    } else {
-      $('search-value').focus();
-    }
-  });
+  if (isMod) {
+    $("modify-book-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      const patch = {};
+      const nextIsbn = fd.get("isbn");
+      const nextName = fd.get("name");
+      const nextAuthor = fd.get("author");
+      const nextKeyword = fd.get("keyword");
+      const nextPrice = fd.get("price");
 
-  $('book-search-form').addEventListener('submit', (e) => {
-    e.preventDefault();
-    loadBooks();
-  });
+      if (nextIsbn !== selected_book.isbn) patch.isbn = nextIsbn;
+      if (nextName !== selected_book.name) patch.name = nextName;
+      if (nextAuthor !== selected_book.author) patch.author = nextAuthor;
+      if (nextKeyword !== selected_book.keyword) patch.keyword = nextKeyword;
+      if (nextPrice !== selected_book.price) patch.price = nextPrice;
 
-  // Book table actions
-  $('books-tbody').addEventListener('click', async (e) => {
-    const buyBtn = e.target.closest('[data-buy-idx]');
-    if (buyBtn) {
-      openBuyModal(state.books[Number(buyBtn.dataset.buyIdx)]);
-      return;
-    }
-    const manageBtn = e.target.closest('[data-manage-idx]');
-    if (manageBtn) {
-      const book = state.books[Number(manageBtn.dataset.manageIdx)];
+      if (Object.keys(patch).length === 0) {
+        toast("未修改任何字段", true);
+        return;
+      }
+
       try {
-        const data = await api.selectBook(book.isbn);
-        updateSessionUI(data.session);
-        openDrawer();
+        await api("/api/books/selected", { method: "PATCH", body: patch });
+        toast("图书信息已更新");
+        await syncAndRender();
+        openBookDrawer();
       } catch (err) {
         toast(err.message, true);
       }
-    }
-  });
-
-  // Selected pill & drawer
-  $('selected-pill').addEventListener('click', openDrawer);
-  $('drawer-close').addEventListener('click', closeDrawer);
-  $('drawer-backdrop').addEventListener('click', closeDrawer);
-
-  document.querySelectorAll('#drawer-tabs .seg-btn').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      document.querySelectorAll('#drawer-tabs .seg-btn').forEach((b) => b.classList.remove('active'));
-      btn.classList.add('active');
-      const isMod = btn.dataset.tab === 'modify';
-      $('modify-form').hidden = !isMod;
-      $('import-form').hidden = isMod;
     });
-  });
-
-  $('modify-form').addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const cur = state.session.selected_book;
-    if (!cur) return;
-    const fd = new FormData(e.target);
-    const patch = {};
-    for (const k of ['isbn', 'name', 'author', 'keyword']) {
-      const val = fd.get(k);
-      if (val !== cur[k]) patch[k] = val;
-    }
-    const priceVal = fd.get('price');
-    if (priceVal !== cur.price.formatted) patch.price = priceVal;
-
-    if (Object.keys(patch).length === 0) {
-      toast('未检测到字段变更', true);
-      return;
-    }
-    try {
-      const data = await api.modifySelected(patch);
-      updateSessionUI(data.session);
-      openDrawer();
-      loadBooks();
-      toast('图书信息已更新');
-    } catch (err) {
-      toast(err.message, true);
-    }
-  });
-
-  $('import-form').addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const fd = new FormData(e.target);
-    try {
-      const data = await api.importSelected(fd.get('quantity'), fd.get('total_cost'));
-      e.target.reset();
-      updateSessionUI(data.session);
-      openDrawer();
-      loadBooks();
-      toast('进货成功');
-    } catch (err) {
-      toast(err.message, true);
-    }
-  });
-
-  // Select / Create ISBN modal
-  $('btn-select-isbn').addEventListener('click', () => {
-    $('select-form').reset();
-    $('select-modal').hidden = false;
-  });
-
-  $('select-form').addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const fd = new FormData(e.target);
-    try {
-      const data = await api.selectBook(fd.get('isbn'));
-      $('select-modal').hidden = true;
-      updateSessionUI(data.session);
-      loadBooks();
-      openDrawer();
-      toast(`已选中 ${data.session.selected_book.isbn}`);
-    } catch (err) {
-      toast(err.message, true);
-    }
-  });
-
-  // Buy modal
-  $('buy-qty').addEventListener('input', updateBuyPreview);
-  $('buy-form').addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const fd = new FormData(e.target);
-    try {
-      const data = await api.buyBook(fd.get('isbn'), fd.get('quantity'));
-      $('buy-modal').hidden = true;
-      updateSessionUI(data.session);
-      loadBooks();
-      toast(`购买成功，总金额 ${data.total.formatted}`);
-    } catch (err) {
-      toast(err.message, true);
-    }
-  });
-
-  // Modal close buttons
-  document.querySelectorAll('[data-close-modal]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      $(btn.dataset.closeModal).hidden = true;
+  } else {
+    $("import-book-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      try {
+        await api("/api/books/import", {
+          method: "POST",
+          body: {
+            quantity: fd.get("quantity").trim(),
+            total_cost: fd.get("total_cost").trim(),
+          },
+        });
+        toast("进货成功");
+        await syncAndRender();
+        openBookDrawer();
+      } catch (err) {
+        toast(err.message, true);
+      }
     });
-  });
-
-  // Accounts forms
-  $('useradd-form').addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const fd = new FormData(e.target);
-    try {
-      const data = await api.useradd(
-        fd.get('userid'),
-        fd.get('password'),
-        fd.get('privilege'),
-        fd.get('username')
-      );
-      e.target.reset();
-      updateSessionUI(data.session);
-      toast('账户已创建');
-    } catch (err) {
-      toast(err.message, true);
-    }
-  });
-
-  const handlePasswdSubmit = async (e, modalId = null) => {
-    e.preventDefault();
-    const fd = new FormData(e.target);
-    try {
-      const data = await api.passwd(
-        fd.get('userid'),
-        fd.get('current_password') || null,
-        fd.get('new_password')
-      );
-      e.target.reset();
-      if (modalId) $(modalId).hidden = true;
-      updateSessionUI(data.session);
-      toast('密码已更新');
-    } catch (err) {
-      toast(err.message, true);
-    }
-  };
-
-  $('passwd-form').addEventListener('submit', (e) => handlePasswdSubmit(e));
-  $('quick-passwd-form').addEventListener('submit', (e) => handlePasswdSubmit(e, 'passwd-modal'));
-
-  $('delete-user-form').addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const fd = new FormData(e.target);
-    const uid = fd.get('userid');
-    try {
-      const data = await api.deleteUser(uid);
-      e.target.reset();
-      updateSessionUI(data.session);
-      toast(`已删除账户 ${uid}`);
-    } catch (err) {
-      toast(err.message, true);
-    }
-  });
-
-  // Reports tabs & filters
-  document.querySelectorAll('#report-tabs .seg-btn').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      document.querySelectorAll('#report-tabs .seg-btn').forEach((b) => b.classList.remove('active'));
-      btn.classList.add('active');
-      const tab = btn.dataset.tab;
-      $('tab-finance').hidden = tab !== 'finance';
-      $('tab-employee').hidden = tab !== 'employee';
-      $('tab-log').hidden = tab !== 'log';
-    });
-  });
-
-  $('finance-count-form').addEventListener('submit', (e) => {
-    e.preventDefault();
-    loadFinanceSummary();
-  });
-
-  $('btn-refresh-logs').addEventListener('click', loadReports);
-  $('log-type-filter').addEventListener('change', renderRawLogs);
-  $('log-op-filter').addEventListener('input', renderRawLogs);
-}
-
-async function init() {
-  bindEvents();
-  try {
-    const data = await api.getSession();
-    updateSessionUI(data.session);
-  } catch (err) {
-    toast(`无法连接后端服务: ${err.message}`, true);
   }
 }
 
-init();
+function closeDrawer() {
+  $("drawer-overlay").classList.add("hidden");
+  $("book-drawer").classList.add("hidden");
+  $("book-drawer").setAttribute("aria-hidden", "true");
+}
+
+/* ---------- Modals ---------- */
+
+function openModal(html) {
+  $("modal").innerHTML = html;
+  $("modal-overlay").classList.remove("hidden");
+  $("modal").classList.remove("hidden");
+}
+
+function closeModal() {
+  $("modal-overlay").classList.add("hidden");
+  $("modal").classList.add("hidden");
+}
+
+function openBuyModal(book) {
+  openModal(`
+    <h3 class="card-title">购买图书 (buy)</h3>
+    <p class="card-desc mono">${esc(book.isbn)} · ${esc(book.name || "(未命名)")} · 单价 ${esc(book.price)} · 库存 ${book.stock}</p>
+    <form class="form-stack" id="buy-form">
+      <div class="field">
+        <label>购买数量 (Quantity)</label>
+        <input type="number" name="quantity" id="buy-qty" min="1" max="${Math.max(1, book.stock)}" value="1" required />
+      </div>
+      <div class="row-between" style="font-size:13px;">
+        <span class="muted">预计总价</span>
+        <span class="mono" style="font-weight:600;" id="buy-preview">${esc(book.price)}</span>
+      </div>
+      <div class="row" style="justify-content:flex-end;">
+        <button class="btn" type="button" id="modal-cancel">取消</button>
+        <button class="btn btn-primary" type="submit">确认购买</button>
+      </div>
+    </form>
+  `);
+
+  $("modal-cancel").addEventListener("click", closeModal);
+  $("buy-qty").addEventListener("input", (e) => {
+    const q = Math.max(0, parseInt(e.target.value || "0", 10));
+    $("buy-preview").textContent = formatCents(q * book.price_cents);
+  });
+
+  $("buy-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const qty = new FormData(e.target).get("quantity").trim();
+    try {
+      const res = await api("/api/books/buy", {
+        method: "POST",
+        body: { isbn: book.isbn, quantity: qty },
+      });
+      closeModal();
+      toast(`购买成功，总金额 ${res.total}`);
+      await syncAndRender();
+    } catch (err) {
+      toast(err.message, true);
+    }
+  });
+}
+
+function openSelectIsbnModal() {
+  openModal(`
+    <h3 class="card-title">选择或创建图书 (select)</h3>
+    <p class="card-desc">若 ISBN 不存在，将创建仅包含该 ISBN 的新图书并选中。</p>
+    <form class="form-stack" id="select-form">
+      <div class="field">
+        <label>ISBN (ASCII 可见字符，最多 20 位)</label>
+        <input type="text" name="isbn" required />
+      </div>
+      <div class="row" style="justify-content:flex-end;">
+        <button class="btn" type="button" id="modal-cancel">取消</button>
+        <button class="btn btn-primary" type="submit">选中并管理</button>
+      </div>
+    </form>
+  `);
+
+  $("modal-cancel").addEventListener("click", closeModal);
+  $("select-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const isbn = new FormData(e.target).get("isbn").trim();
+    try {
+      await api("/api/books/select", { method: "POST", body: { isbn } });
+      closeModal();
+      await syncAndRender();
+      state.drawerTab = "modify";
+      openBookDrawer();
+    } catch (err) {
+      toast(err.message, true);
+    }
+  });
+}
+
+function openPasswdModal(defaultUser) {
+  const isOwner = state.session.current.privilege >= 7;
+  openModal(`
+    <h3 class="card-title">修改密码 (passwd)</h3>
+    <p class="card-desc">${isOwner ? "{7} 权限可省略 CurrentPassword。" : "需提供原密码。"}</p>
+    <form class="form-stack" id="modal-passwd-form">
+      <div class="field">
+        <label>UserID</label>
+        <input type="text" name="userid" value="${esc(defaultUser)}" required />
+      </div>
+      <div class="field">
+        <label>CurrentPassword${isOwner ? " (可选)" : ""}</label>
+        <input type="password" name="current_password" ${isOwner ? "" : "required"} />
+      </div>
+      <div class="field">
+        <label>NewPassword</label>
+        <input type="password" name="new_password" required />
+      </div>
+      <div class="row" style="justify-content:flex-end;">
+        <button class="btn" type="button" id="modal-cancel">取消</button>
+        <button class="btn btn-primary" type="submit">保存</button>
+      </div>
+    </form>
+  `);
+
+  $("modal-cancel").addEventListener("click", closeModal);
+  $("modal-passwd-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    try {
+      await api("/api/accounts/passwd", {
+        method: "PUT",
+        body: {
+          userid: fd.get("userid").trim(),
+          current_password: fd.get("current_password"),
+          new_password: fd.get("new_password"),
+        },
+      });
+      closeModal();
+      toast("密码已修改");
+    } catch (err) {
+      toast(err.message, true);
+    }
+  });
+}
+
+/* ---------- Root Render & Global Listeners ---------- */
+
+function render() {
+  renderTopbar();
+  if (state.session.current.privilege === 0) {
+    renderAuthView();
+  } else if (state.tab === "books") {
+    renderBooksView();
+  } else if (state.tab === "accounts") {
+    renderAccountsView();
+  } else if (state.tab === "reports") {
+    renderReportsView();
+  }
+}
+
+$("user-btn").addEventListener("click", (e) => {
+  e.stopPropagation();
+  state.popoverOpen = !state.popoverOpen;
+  renderPopover();
+});
+
+$("selected-pill").addEventListener("click", () => {
+  state.drawerTab = "modify";
+  openBookDrawer();
+});
+
+$("drawer-overlay").addEventListener("click", closeDrawer);
+$("modal-overlay").addEventListener("click", closeModal);
+
+document.addEventListener("click", (e) => {
+  if (state.popoverOpen && !$("session-popover").contains(e.target) && e.target !== $("user-btn")) {
+    state.popoverOpen = false;
+    renderPopover();
+  }
+});
+
+syncAndRender();
