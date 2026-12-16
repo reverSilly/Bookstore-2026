@@ -1,11 +1,13 @@
 #pragma once
 
+#include <format>
 #include <functional>
 #include <mutex>
 #include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include <httplib.h>
 #include <nlohmann/json.hpp>
@@ -192,6 +194,7 @@ inline void register_routes(httplib::Server &svr, Executor &exec, std::mutex &mt
 						std::string field = req.has_param("field") ? req.get_param_value("field") : "all";
 						std::string value = req.has_param("value") ? req.get_param_value("value") : "";
 
+						std::string token;
 						Executor::BookFilter filter{.type = Executor::BookFilter::Field::All,
 													.value = ""};
 						if(field == "all" || field.empty())
@@ -200,25 +203,23 @@ inline void register_routes(httplib::Server &svr, Executor &exec, std::mutex &mt
 						}
 						else if(field == "isbn")
 						{
-							(void)cli::parse_isbn(value);
-							filter = {.type = Executor::BookFilter::Field::Isbn, .value = value};
+							token = std::format("-ISBN={}", value);
+							filter = cli::parse_book_filter(token);
 						}
 						else if(field == "name")
 						{
-							(void)parse_book_name_raw(value);
-							filter = {.type = Executor::BookFilter::Field::Name, .value = value};
+							token = std::format("-name=\"{}\"", value);
+							filter = cli::parse_book_filter(token);
 						}
 						else if(field == "author")
 						{
-							(void)parse_author_raw(value);
-							filter = {.type = Executor::BookFilter::Field::Author, .value = value};
+							token = std::format("-author=\"{}\"", value);
+							filter = cli::parse_book_filter(token);
 						}
 						else if(field == "keyword")
 						{
-							validate_ascii_text(value, Keyword::capacity, true, "keyword");
-							if(value.find('|') != std::string::npos)
-								throw BusinessError{"multiple keywords not allowed in filter"};
-							filter = {.type = Executor::BookFilter::Field::Keyword, .value = value};
+							token = std::format("-keyword=\"{}\"", value);
+							filter = cli::parse_book_filter(token);
 						}
 						else
 						{
@@ -259,35 +260,25 @@ inline void register_routes(httplib::Server &svr, Executor &exec, std::mutex &mt
 			  guarded([&exec](httplib::Request const &req)
 					  {
 						  auto body = parse_json_body(req);
-						  Executor::BookPatch patch{};
-						  if(body.contains("isbn") && !body["isbn"].is_null())
+						  std::vector<std::string> tokens;
+						  auto add_field = [&](char const *key, char const *prefix, bool quoted)
 						  {
-							  if(!body["isbn"].is_string())
-								  throw BusinessError{"isbn must be a string"};
-							  patch.isbn = cli::parse_isbn(body["isbn"].get<std::string>());
-						  }
-						  if(body.contains("name") && !body["name"].is_null())
-						  {
-							  if(!body["name"].is_string())
-								  throw BusinessError{"name must be a string"};
-							  patch.name = parse_book_name_raw(body["name"].get<std::string>());
-						  }
-						  if(body.contains("author") && !body["author"].is_null())
-						  {
-							  if(!body["author"].is_string())
-								  throw BusinessError{"author must be a string"};
-							  patch.author = parse_author_raw(body["author"].get<std::string>());
-						  }
-						  if(body.contains("keyword") && !body["keyword"].is_null())
-						  {
-							  if(!body["keyword"].is_string())
-								  throw BusinessError{"keyword must be a string"};
-							  patch.keyword = parse_keyword_raw(body["keyword"].get<std::string>());
-						  }
-						  if(body.contains("price") && !body["price"].is_null())
-						  {
-							  patch.price = require_money_field(body, "price");
-						  }
+							  if(!body.contains(key) || body[key].is_null())
+								  return;
+							  if(!body[key].is_string())
+								  throw BusinessError{std::format("{} must be a string", key)};
+							  auto val = body[key].get<std::string>();
+							  tokens.push_back(quoted ? std::format("{}\"{}\"", prefix, val)
+													  : std::format("{}{}", prefix, val));
+						  };
+						  add_field("isbn", "-ISBN=", false);
+						  add_field("name", "-name=", true);
+						  add_field("author", "-author=", true);
+						  add_field("keyword", "-keyword=", true);
+						  add_field("price", "-price=", false);
+
+						  std::vector<std::string_view> views(tokens.begin(), tokens.end());
+						  auto patch = cli::parse_book_patch(views);
 						  exec.modify(patch);
 						  return session_to_json(exec);
 					  }));

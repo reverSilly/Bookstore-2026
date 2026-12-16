@@ -1,7 +1,5 @@
 #pragma once
 
-#include <algorithm>
-#include <cctype>
 #include <cstdint>
 #include <format>
 #include <optional>
@@ -11,14 +9,11 @@
 
 #include <nlohmann/json.hpp>
 
-#include <cli/parser.hpp>
 #include <executor/Executor.hpp>
 #include <projection/BookBodyProjection.hpp>
 #include <schema/events.hpp>
 #include <schema/records.hpp>
 #include <state/Session.hpp>
-#include <utility/error.hpp>
-#include <utility/keyword.hpp>
 #include <utility/money.hpp>
 
 namespace reverSilly::Bookstore::web
@@ -29,49 +24,6 @@ using json = nlohmann::json;
 inline std::string format_money(Money m)
 {
 	return std::format("{}", m);
-}
-
-inline void validate_ascii_text(std::string_view sv, std::size_t max_len, bool forbid_quote,
-								char const *field_name)
-{
-	if(sv.empty())
-		throw BusinessError{std::format("{} cannot be empty", field_name)};
-	if(sv.size() > max_len)
-		throw BusinessError{std::format("{} exceeds max length {}", field_name, max_len)};
-	for(std::uint8_t ch : sv)
-	{
-		if(!std::isprint(ch))
-			throw BusinessError{std::format("{} contains non-printable character", field_name)};
-		if(forbid_quote && ch == '"')
-			throw BusinessError{std::format("{} cannot contain '\"'", field_name)};
-	}
-}
-
-inline BookName parse_book_name_raw(std::string_view sv)
-{
-	validate_ascii_text(sv, BookName::capacity, true, "name");
-	return BookName{sv};
-}
-
-inline Author parse_author_raw(std::string_view sv)
-{
-	validate_ascii_text(sv, Author::capacity, true, "author");
-	return Author{sv};
-}
-
-inline Keyword parse_keyword_raw(std::string_view sv)
-{
-	validate_ascii_text(sv, Keyword::capacity, true, "keyword");
-	auto parts = split_keywords(sv);
-	for(auto part : parts)
-	{
-		if(part.empty())
-			throw BusinessError{"keyword contains empty segment"};
-	}
-	std::ranges::sort(parts);
-	if(std::ranges::unique(parts).end() != parts.end())
-		throw BusinessError{"keyword contains duplicate segments"};
-	return Keyword{sv};
 }
 
 inline json book_to_json(Book const &b)

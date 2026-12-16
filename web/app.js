@@ -693,6 +693,35 @@ function formatEventDetail(ev, booksById) {
   }
 }
 
+function renderFilteredLogRows(events, booksById) {
+  const filtered = [...events]
+    .reverse()
+    .filter((ev) => state.logFilterType === "all" || ev.type === state.logFilterType)
+    .filter(
+      (ev) =>
+        !state.logFilterOp ||
+        (ev.operator_id || "").toLowerCase().includes(state.logFilterOp.toLowerCase())
+    );
+
+  const rows =
+    filtered.length === 0
+      ? `<tr><td colspan="4" class="empty-state">无匹配的日志事件</td></tr>`
+      : filtered
+          .map(
+            (ev) => `
+              <tr>
+                <td class="mono">#${ev.id}</td>
+                <td class="mono">${esc(ev.operator_id || "-")}</td>
+                <td><span class="tag">${esc(ev.type)}</span></td>
+                <td class="mono" style="font-size:12px;">${formatEventDetail(ev, booksById)}</td>
+              </tr>
+            `
+          )
+          .join("");
+
+  return { rows, count: filtered.length };
+}
+
 function renderReportsView() {
   const { finance, logs } = state;
   const events = logs.events;
@@ -807,30 +836,7 @@ function renderReportsView() {
       </div>
     `;
   } else {
-    const filtered = [...events]
-      .reverse()
-      .filter((ev) => state.logFilterType === "all" || ev.type === state.logFilterType)
-      .filter(
-        (ev) =>
-          !state.logFilterOp ||
-          (ev.operator_id || "").toLowerCase().includes(state.logFilterOp.toLowerCase())
-      );
-
-    const rows =
-      filtered.length === 0
-        ? `<tr><td colspan="4" class="empty-state">无匹配的日志事件</td></tr>`
-        : filtered
-            .map(
-              (ev) => `
-                <tr>
-                  <td class="mono">#${ev.id}</td>
-                  <td class="mono">${esc(ev.operator_id || "-")}</td>
-                  <td><span class="tag">${esc(ev.type)}</span></td>
-                  <td class="mono" style="font-size:12px;">${formatEventDetail(ev, booksById)}</td>
-                </tr>
-              `
-            )
-            .join("");
+    const { rows, count } = renderFilteredLogRows(events, booksById);
 
     bodyHtml = `
       <div class="toolbar" style="margin-bottom:12px;">
@@ -852,7 +858,7 @@ function renderReportsView() {
             style="width:180px;"
           />
         </div>
-        <span class="muted" style="font-size:12px;">共 ${filtered.length} / ${events.length} 条事件</span>
+        <span class="muted" id="log-count" style="font-size:12px;">共 ${count} / ${events.length} 条事件</span>
       </div>
       <div class="table-wrap">
         <table>
@@ -864,7 +870,7 @@ function renderReportsView() {
               <th>payload</th>
             </tr>
           </thead>
-          <tbody>${rows}</tbody>
+          <tbody id="log-tbody">${rows}</tbody>
         </table>
       </div>
     `;
@@ -929,13 +935,18 @@ function renderReportsView() {
   });
 
   if (state.reportTab === "log") {
+    const updateLogTable = () => {
+      const { rows, count } = renderFilteredLogRows(events, booksById);
+      $("log-tbody").innerHTML = rows;
+      $("log-count").textContent = `共 ${count} / ${events.length} 条事件`;
+    };
     $("log-type-filter").addEventListener("change", (e) => {
       state.logFilterType = e.target.value;
-      render();
+      updateLogTable();
     });
     $("log-op-filter").addEventListener("input", (e) => {
       state.logFilterOp = e.target.value;
-      render();
+      updateLogTable();
     });
   }
 }
