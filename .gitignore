@@ -2,6 +2,7 @@ requirements.md
 
 # builds
 build/
+build-*/
 code
 build/
 CMakeCache.txt
