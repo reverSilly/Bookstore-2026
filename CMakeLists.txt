@@ -6,8 +6,9 @@ if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release)
 endif()
 
-option(BOOKSTORE_ENABLE_TESTS "Enable unit tests" OFF)
+option(BOOKSTORE_ENABLE_TESTS "Build unit tests" OFF)
 option(BOOKSTORE_ENABLE_SANITIZERS "Enable ASan and UBSan" OFF)
+option(BOOKSTORE_ENABLE_WEB "Build HTTP server for Web GUI frontend" OFF)
 
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
@@ -45,4 +46,9 @@ if(BOOKSTORE_ENABLE_TESTS)
 endif()
 
 add_executable(code src/main.cpp)
+target_compile_definitions(code PRIVATE ONLINE_JUDGE)
 target_link_libraries(code PRIVATE bookstore_cli)
+
+if(BOOKSTORE_ENABLE_WEB)
+  add_subdirectory(server)
+endif()
