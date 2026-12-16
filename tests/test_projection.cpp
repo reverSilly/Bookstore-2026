@@ -54,7 +54,7 @@ std::vector<ObjectID> lookup_multimap(MultiMap &m, K const &k)
 	auto k_idx = m.template get<false>(k);
 	if(k_idx == MultiMap::npos)
 		return res;
-	for(auto it = m.find(k_idx); it != m.end() && it.k.k == k; ++it)
+	for(auto it = m.find(k_idx); it != m.end(); ++it)
 		res.push_back(*it);
 	return res;
 }

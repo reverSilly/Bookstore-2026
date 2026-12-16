@@ -86,24 +86,8 @@ template <typename Map, typename K> std::vector<int> collect_key(Map &m, K const
 {
 	std::vector<int> out;
 	auto k_idx = m.template get<false>(k);
-	for(auto it = m.find(k_idx); it && it.k.k == k; ++it)
+	for(auto it = m.find(k_idx); it; ++it)
 		out.push_back(*it);
-	return out;
-}
-
-template <typename Map>
-std::vector<std::pair<decltype(std::declval<typename Map::Key>().k),
-					  decltype(*std::declval<typename Map::Iterator>())>>
-collect_all(Map &m)
-{
-	using K = decltype(std::declval<typename Map::Key>().k);
-	using V = decltype(*std::declval<typename Map::Iterator>());
-	std::vector<std::pair<K, V>> out;
-	for(auto it = m.begin(); it != m.end(); ++it)
-	{
-		CHECK(static_cast<bool>(it));
-		out.emplace_back(it.k.k, *it);
-	}
 	return out;
 }
 } // namespace
@@ -267,15 +251,13 @@ TEST_CASE("FileHashMultiMap: empty map, npos lookup, and key without values")
 	CHECK(m.get<false>(42) == Map::npos);
 	CHECK(m.find(Map::npos) == m.end());
 	CHECK_FALSE(static_cast<bool>(m.find(Map::npos)));
-	CHECK(m.begin() == m.end());
-	CHECK_FALSE(static_cast<bool>(m.begin()));
 	CHECK_FALSE(m.erase(42));
 
 	// Key allocated via get<true> with no inserted values yet (val_idx == npos)
 	auto idx = m.get<true>(42);
 	CHECK(idx != Map::npos);
 	CHECK(m.find(idx) == m.end());
-	CHECK(m.begin() == m.end());
+	CHECK_FALSE(static_cast<bool>(m.find(idx)));
 }
 
 TEST_CASE("FileHashMultiMap: single key insert, dedup, sorted order, and erase")
@@ -300,7 +282,7 @@ TEST_CASE("FileHashMultiMap: single key insert, dedup, sorted order, and erase")
 	CHECK(m.erase(k_idx, 30));
 	// Last element erased -> key unlinked from bucket
 	CHECK(m.get<false>(7) == Map::npos);
-	CHECK(m.begin() == m.end());
+	CHECK(m.find(m.get<false>(7)) == m.end());
 }
 
 TEST_CASE("FileHashMultiMap: block splits, multi-block erase, and head/mid block unlink")
@@ -329,7 +311,7 @@ TEST_CASE("FileHashMultiMap: block splits, multi-block erase, and head/mid block
 	auto collect64 = [&]()
 	{
 		std::vector<std::int64_t> out;
-		for(auto it = m.find(m.get<false>(1)); it && it.k.k == 1; ++it)
+		for(auto it = m.find(m.get<false>(1)); it; ++it)
 			out.push_back(*it);
 		return out;
 	};
@@ -359,67 +341,73 @@ TEST_CASE("FileHashMultiMap: block splits, multi-block erase, and head/mid block
 	for(auto v : expected)
 		CHECK(m.erase(k_idx, v));
 	CHECK(m.get<false>(1) == Map::npos);
-	CHECK(m.begin() == m.end());
+	CHECK(m.find(m.get<false>(1)) == m.end());
 }
 
-TEST_CASE("FileHashMultiMap: hash collisions, full-table iteration, and Iterator equality")
+TEST_CASE("FileHashMultiMap: hash collisions, single-key iteration boundary, and Iterator equality")
 {
 	TempDir tmp("fhm_collision");
 	// Tiny bucket count forces multi-key chains in every bucket
 	using Map = FileHashMultiMap<int, int, 5>;
 	Map m((tmp.dir / "idx_").string());
 
-	std::set<std::pair<int, int>> expected;
+	std::map<int, std::vector<int>> expected;
 	for(int k = 0; k < 25; ++k)
 	{
 		auto idx = m.get<true>(k);
-		// Leave every 5th key empty (val_idx == npos) to test empty-key skipping
+		// Leave every 5th key empty (val_idx == npos)
 		if(k % 5 == 0)
 			continue;
 		for(int v = 0; v < 4; ++v)
 		{
 			int val = k * 10 + (3 - v);
 			CHECK(m.insert(idx, val));
-			expected.emplace(k, val);
 		}
+		expected[k] = {k * 10, k * 10 + 1, k * 10 + 2, k * 10 + 3};
 	}
 
-	// Verify per-key lookup
+	// Verify per-key lookup stops at key boundary (does not spill into colliding or other keys)
 	for(int k = 0; k < 25; ++k)
 	{
 		if(k % 5 == 0)
+		{
 			CHECK(collect_key(m, k).empty());
+			CHECK(m.find(m.get<false>(k)) == m.end());
+		}
 		else
-			CHECK(collect_key(m, k) ==
-				  std::vector<int>{k * 10, k * 10 + 1, k * 10 + 2, k * 10 + 3});
+		{
+			CHECK(collect_key(m, k) == expected[k]);
+		}
 	}
 
-	// Verify full-table traversal visits every (key, value) exactly once
-	auto all = collect_all(m);
-	CHECK(all.size() == expected.size());
-	std::set<std::pair<int, int>> all_set(all.begin(), all.end());
-	CHECK(all_set == expected);
-
-	// Verify Iterator equality semantics
+	// Verify Iterator equality semantics and end() termination
 	auto it1 = m.find(m.get<false>(1));
 	auto it2 = m.find(m.get<false>(1));
 	CHECK(it1 == it2);
+	CHECK(it1 != m.end());
 	++it2;
 	CHECK(it1 != it2);
+	for(int step = 0; step < 3; ++step)
+		++it2;
+	CHECK(it2 == m.end());
+	CHECK_FALSE(static_cast<bool>(it2));
 	CHECK(m.end() == m.end());
 
 	// Erase several keys (covering head, middle, and tail of colliding bucket chains)
 	for(int k : {1, 6, 11, 16, 21, 24})
 	{
 		CHECK(m.erase(k));
-		for(int v = 0; v < 4; ++v)
-			expected.erase({k, k * 10 + v});
+		expected.erase(k);
 	}
 	CHECK_FALSE(m.erase(1));
 
-	auto after = collect_all(m);
-	CHECK(after.size() == expected.size());
-	CHECK(std::set<std::pair<int, int>>(after.begin(), after.end()) == expected);
+	// Verify erased keys are gone and surviving colliding keys remain intact
+	for(int k = 0; k < 25; ++k)
+	{
+		auto got = collect_key(m, k);
+		auto exp = expected.contains(k) ? expected[k] : std::vector<int>{};
+		CHECK(got == exp);
+	}
 }
 
 TEST_CASE("FileHashMultiMap: FixedKey persistence across reopen and clear()")
@@ -444,19 +432,20 @@ TEST_CASE("FileHashMultiMap: FixedKey persistence across reopen and clear()")
 	{
 		Map m(prefix);
 		std::vector<std::int64_t> v1;
-		for(auto it = m.find(m.get<false>(k1)); it && it.k.k == k1; ++it)
+		for(auto it = m.find(m.get<false>(k1)); it; ++it)
 			v1.push_back(*it);
 		CHECK(v1 == std::vector<std::int64_t>{50, 100});
 
 		std::vector<std::int64_t> v2;
-		for(auto it = m.find(m.get<false>(k2)); it && it.k.k == k2; ++it)
+		for(auto it = m.find(m.get<false>(k2)); it; ++it)
 			v2.push_back(*it);
 		CHECK(v2 == std::vector<std::int64_t>{7});
 
 		// clear() resets map cleanly
 		m.clear();
 		CHECK(m.get<false>(k1) == Map::npos);
-		CHECK(m.begin() == m.end());
+		CHECK(m.get<false>(k2) == Map::npos);
+		CHECK(m.find(m.get<false>(k1)) == m.end());
 
 		auto i1 = m.get<true>(k1);
 		CHECK(m.insert(i1, 999));
@@ -466,7 +455,7 @@ TEST_CASE("FileHashMultiMap: FixedKey persistence across reopen and clear()")
 	{
 		Map m(prefix);
 		std::vector<std::int64_t> v1;
-		for(auto it = m.find(m.get<false>(k1)); it && it.k.k == k1; ++it)
+		for(auto it = m.find(m.get<false>(k1)); it; ++it)
 			v1.push_back(*it);
 		CHECK(v1 == std::vector<std::int64_t>{999});
 		CHECK(m.get<false>(k2) == Map::npos);
@@ -532,13 +521,15 @@ TEST_CASE("FileHashMultiMap: randomized differential test against std::map<int, 
 
 		if(step % 250 == 249)
 		{
-			std::set<std::pair<int, int>> exp_all;
-			for(auto const &[rk, rset] : ref)
-				for(int rv : rset)
-					exp_all.emplace(rk, rv);
-			auto got_all = collect_all(m);
-			CHECK(got_all.size() == exp_all.size());
-			CHECK(std::set<std::pair<int, int>>(got_all.begin(), got_all.end()) == exp_all);
+			// Verify every key in the domain against reference map
+			for(int rk = 0; rk < 40; ++rk)
+			{
+				auto got = collect_key(m, rk);
+				std::vector<int> exp;
+				if(auto it = ref.find(rk); it != ref.end())
+					exp.assign(it->second.begin(), it->second.end());
+				CHECK(got == exp);
+			}
 		}
 	}
 }
