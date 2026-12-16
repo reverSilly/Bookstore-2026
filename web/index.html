@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Bookstore-2026</title>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="topbar-left">
+        <span class="brand">Bookstore</span>
+        <nav class="nav" id="main-nav"></nav>
+      </div>
+      <div class="topbar-right">
+        <button class="pill-btn hidden" id="selected-pill" type="button" title="打开当前选中图书"></button>
+        <div class="popover-anchor">
+          <button class="user-btn" id="user-btn" type="button"></button>
+          <div class="popover hidden" id="session-popover"></div>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <main class="container" id="app"></main>
+
+  <div class="overlay hidden" id="drawer-overlay"></div>
+  <aside class="drawer hidden" id="book-drawer" aria-hidden="true"></aside>
+
+  <div class="overlay hidden" id="modal-overlay"></div>
+  <div class="modal hidden" id="modal" role="dialog" aria-modal="true"></div>
+
+  <div class="toast-stack" id="toast-stack"></div>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>
