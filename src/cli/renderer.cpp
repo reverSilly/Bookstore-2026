@@ -62,7 +62,7 @@ struct ReplayState
 	static void diff(std::ostream &os, std::string_view field, T &&bef, T &&aft)
 	{
 		if(bef != aft)
-			os << field << ": " << bef << "->" << aft;
+			os << field << ": " << bef << "->" << aft << ", ";
 	}
 	void render_event(std::ostream &os, Event const &e)
 	{
@@ -82,7 +82,8 @@ struct ReplayState
 							   os << "password: ***->***, ";
 						   diff(os, "userid", e.before.userid.str(), e.after.userid.str());
 						   diff(os, "username", e.before.username.str(), e.after.username.str());
-						   diff(os, "privilege", e.before.privilege.bits, e.after.privilege.bits);
+						   diff(os, "privilege", (int)e.before.privilege.bits,
+								(int)e.after.privilege.bits);
 						   os << '}';
 					   },
 					   [&](Event::AccountDelete const &e)
@@ -115,7 +116,9 @@ struct ReplayState
 							   os << std::format("import: id: {}, number: {}, total cost: {}",
 												 e.book_id, e.delta_stock, e.amount);
 						   auto &book = books.at(e.book_id);
-						   os << std::format("Book: {{ ISBN: {}, Author: {}, Keyword: "
+						   os << '\n'
+							  << " - "
+							  << std::format("Book: {{ ISBN: {}, Author: {}, Keyword: "
 											 "{}, Name: {}, stock: {}, price: {} }}",
 											 book.isbn.str(), book.author.str(), book.keyword.str(),
 											 book.name.str(), book.stock, book.price);
@@ -134,7 +137,7 @@ void render_report_finance(std::ostream &os, std::span<const Event> ev)
 		if(std::holds_alternative<Event::BookStock>(e.payload))
 			r.render_event(os, e);
 	}
-	os << std::format("income:{} expense:{} net profit:{}", r.stat.income, r.stat.expense,
+	os << std::format("income:{} expense:{} net profit:{}\n", r.stat.income, r.stat.expense,
 					  r.stat.income - r.stat.expense);
 }
 void render_report_employee(std::ostream &os, std::span<const Event> ev)
@@ -143,7 +146,8 @@ void render_report_employee(std::ostream &os, std::span<const Event> ev)
 	for(auto &e : ev)
 	{
 		r.apply(e);
-		if(r.users.at(e.operator_id).privilege == Privilege::Staff)
+		if(auto it = r.users.find(e.operator_id);
+		   it != r.users.end() && it->second.privilege == Privilege::Staff)
 			r.render_event(os, e);
 	}
 }
