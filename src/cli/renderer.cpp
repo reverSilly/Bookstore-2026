@@ -117,7 +117,7 @@ struct ReplayState
 												 e.book_id, e.delta_stock, e.amount);
 						   auto &book = books.at(e.book_id);
 						   os << '\n'
-							  << " - "
+							  << "\t- "
 							  << std::format("Book: {{ ISBN: {}, Author: {}, Keyword: "
 											 "{}, Name: {}, stock: {}, price: {} }}",
 											 book.isbn.str(), book.author.str(), book.keyword.str(),
@@ -137,7 +137,7 @@ void render_report_finance(std::ostream &os, std::span<const Event> ev)
 		if(std::holds_alternative<Event::BookStock>(e.payload))
 			r.render_event(os, e);
 	}
-	os << std::format("income:{} expense:{} net profit:{}\n", r.stat.income, r.stat.expense,
+	os << std::format("income: {}|expense: {}|net profit: {}\n", r.stat.income, r.stat.expense,
 					  r.stat.income - r.stat.expense);
 }
 void render_report_employee(std::ostream &os, std::span<const Event> ev)
