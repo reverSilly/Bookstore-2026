@@ -19,6 +19,8 @@ show -ISBN=9787559609304
 show -name="Day-Cummings"
 show -name="Thompson-Patrick"
 show -author="Weaver-Moreno"
+buy 9787559609303 1
+buy 9787559609304 3
 logout
 su worker worker_password
 select 9787559410443
@@ -34,7 +36,7 @@ show -keyword="RogersGroup"
 show
 logout
 su root sjtu
-report log
+log
 report finance
 report employee
 logout
