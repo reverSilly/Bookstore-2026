@@ -8,6 +8,7 @@ endif()
 
 option(BOOKSTORE_ENABLE_TESTS "Enable unit tests" OFF)
 option(BOOKSTORE_ENABLE_SANITIZERS "Enable ASan and UBSan" OFF)
+option(BOOKSTORE_ENABLE_WEB "Enable lightweight HTTP server and web frontend" OFF)
 
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
@@ -45,4 +46,34 @@ if(BOOKSTORE_ENABLE_TESTS)
 endif()
 
 add_executable(code src/main.cpp)
+target_compile_definitions(code PRIVATE ONLINE_JUDGE)
 target_link_libraries(code PRIVATE bookstore_cli)
+
+if(BOOKSTORE_ENABLE_WEB)
+  include(FetchContent)
+
+  set(HTTPLIB_USE_OPENSSL_IF_AVAILABLE OFF CACHE BOOL "" FORCE)
+  set(HTTPLIB_USE_ZLIB_IF_AVAILABLE OFF CACHE BOOL "" FORCE)
+  set(HTTPLIB_USE_BROTLI_IF_AVAILABLE OFF CACHE BOOL "" FORCE)
+  set(HTTPLIB_USE_ZSTD_IF_AVAILABLE OFF CACHE BOOL "" FORCE)
+  set(HTTPLIB_INSTALL OFF CACHE BOOL "" FORCE)
+  set(JSON_BuildTests OFF CACHE INTERNAL "")
+  set(JSON_Install OFF CACHE INTERNAL "")
+
+  FetchContent_Declare(
+    httplib
+    URL https://github.com/yhirose/cpp-httplib/archive/refs/tags/v0.18.3.tar.gz
+    DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+  )
+  FetchContent_Declare(
+    nlohmann_json
+    URL https://github.com/nlohmann/json/releases/download/v3.11.3/json.tar.xz
+    DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+  )
+  FetchContent_MakeAvailable(httplib nlohmann_json)
+
+  add_executable(bookstore_server server/main.cpp)
+  target_include_directories(bookstore_server PRIVATE server)
+  target_link_libraries(bookstore_server PRIVATE bookstore_cli httplib::httplib nlohmann_json::nlohmann_json)
+  target_compile_features(bookstore_server PRIVATE cxx_std_20)
+endif()
