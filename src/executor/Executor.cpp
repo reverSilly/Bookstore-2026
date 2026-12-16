@@ -97,7 +97,7 @@ namespace
 std::vector<Book> collect(auto &index, BookBodyProjection &data, std::string_view value)
 {
 	std::vector<Book> res;
-	for(auto it = index.find(index.template get<false>(value)); it && it.k.k == value; ++it)
+	for(auto it = index.find(index.template get<false>(value)); it; ++it)
 		res.push_back(data.at(*it));
 	std::ranges::sort(res, [](Book const &a, Book const &b) { return a.isbn < b.isbn; });
 	return res;

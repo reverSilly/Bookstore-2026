@@ -232,9 +232,8 @@ struct FileHashMultiMap
 	struct Iterator
 	{
 		Block b;
-		Key k;
 		FileHashMultiMap *parent;
-		std::uint32_t datai, bucketi;
+		std::uint32_t datai;
 
 		void step()
 		{
@@ -243,33 +242,8 @@ struct FileHashMultiMap
 				b = parent->block[b.next];
 				datai = 0;
 			}
-			else if(k.next_idx != npos)
-			{
-				k = parent->key[k.next_idx];
-				if(k.val_idx != npos)
-					b = parent->block[k.val_idx];
-				else
-					b = {};
-				datai = 0;
-			}
 			else
-			{
-				++bucketi;
-				if(bucketi == Nbucket)
-					*this = {};
-				else
-				{
-					if(std::uint32_t keyi = parent->bucket[bucketi]; keyi != npos)
-						k = parent->key[keyi];
-					else
-						k = {.val_idx = npos};
-					if(k.val_idx != npos)
-						b = parent->block[k.val_idx];
-					else
-						b = {};
-					datai = 0;
-				}
-			}
+				*this = {};
 		}
 
 		void proceed()
@@ -298,10 +272,6 @@ struct FileHashMultiMap
 				return true;
 			if(a.parent != b.parent)
 				return false;
-			if(a.bucketi != b.bucketi)
-				return false;
-			if(a.k != b.k)
-				return false;
 			if(a.datai != b.datai)
 				return false;
 			return a.b == b.b;
@@ -314,20 +284,9 @@ struct FileHashMultiMap
 			return end();
 		Key k = key[k_idx];
 		if(k.val_idx != npos)
-			return Iterator{.b = block[k.val_idx],
-							.k = k,
-							.parent = this,
-							.datai = 0,
-							.bucketi = static_cast<std::uint32_t>(hasher(k.k) % Nbucket)};
+			return Iterator{.b = block[k.val_idx], .parent = this, .datai = 0};
 		else
 			return end();
-	}
-
-	Iterator begin()
-	{
-		Iterator res{.parent = this, .bucketi = npos};
-		res.proceed();
-		return res;
 	}
 
 	Iterator end()
