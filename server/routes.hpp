@@ -1,66 +1,52 @@
 #pragma once
 
-#include "json_codec.hpp"
-
-#include <algorithm>
-#include <cctype>
-#include <cli/parser.hpp>
-#include <cstdint>
-#include <executor/Executor.hpp>
-#include <format>
-#include <httplib.h>
+#include <functional>
 #include <mutex>
-#include <nlohmann/json.hpp>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <string_view>
+
+#include <httplib.h>
+#include <nlohmann/json.hpp>
+
+#include <cli/parser.hpp>
+#include <executor/Executor.hpp>
+#include <projection/BookBodyProjection.hpp>
 #include <utility/error.hpp>
-#include <utility/keyword.hpp>
+
+#include "json_codec.hpp"
 
 namespace reverSilly::Bookstore::web
 {
-namespace detail
-{
-inline void ensure_printable_ascii(std::string_view sv, bool forbid_quote = false)
-{
-	if(sv.empty())
-		throw BusinessError{"empty string"};
-	for(std::uint8_t ch : sv)
-	{
-		if(!std::isprint(ch))
-			throw BusinessError{std::format("input contains non-printable char {}", (int)ch)};
-		if(forbid_quote && ch == '"')
-			throw BusinessError{"input cannot contain double quote"};
-	}
-}
 
-template <class F> inline F parse_book_text(std::string_view sv, bool forbid_quote = true)
-{
-	ensure_printable_ascii(sv, forbid_quote);
-	if(sv.size() > F::capacity)
-		throw BusinessError{std::format("string length exceeded limit {}", F::capacity)};
-	return F{sv};
-}
+using json = nlohmann::json;
 
-inline Keyword parse_book_keyword(std::string_view sv)
+inline json parse_json_body(httplib::Request const &req)
 {
-	auto kw = parse_book_text<Keyword>(sv, true);
-	auto parts = split_keywords(sv);
-	for(auto part : parts)
+	if(req.body.empty())
+		return json::object();
+	try
 	{
-		if(part.empty())
-			throw BusinessError{"empty keyword segment"};
+		auto parsed = json::parse(req.body);
+		if(!parsed.is_object())
+			throw BusinessError{"request body must be a JSON object"};
+		return parsed;
 	}
-	std::ranges::sort(parts);
-	if(std::ranges::unique(parts).end() != parts.end())
-		throw BusinessError{"duplicated keywords"};
-	return kw;
+	catch(BusinessError const &)
+	{
+		throw;
+	}
+	catch(std::exception const &)
+	{
+		throw BusinessError{"invalid JSON payload"};
+	}
 }
 
 inline std::string require_string(json const &body, char const *key)
 {
 	if(!body.contains(key) || !body[key].is_string())
-		throw BusinessError{std::format("missing or invalid string field: {}", key)};
+		throw BusinessError{std::format("missing or invalid string field '{}'", key)};
 	return body[key].get<std::string>();
 }
 
@@ -69,17 +55,17 @@ inline std::optional<std::string> optional_nonempty_string(json const &body, cha
 	if(!body.contains(key) || body[key].is_null())
 		return std::nullopt;
 	if(!body[key].is_string())
-		throw BusinessError{std::format("invalid string field: {}", key)};
-	auto s = body[key].get<std::string>();
-	if(s.empty())
+		throw BusinessError{std::format("invalid string field '{}'", key)};
+	auto val = body[key].get<std::string>();
+	if(val.empty())
 		return std::nullopt;
-	return s;
+	return val;
 }
 
 inline std::int64_t require_int_field(json const &body, char const *key)
 {
 	if(!body.contains(key))
-		throw BusinessError{std::format("missing field: {}", key)};
+		throw BusinessError{std::format("missing field '{}'", key)};
 	if(body[key].is_string())
 		return cli::parse_int(body[key].get<std::string>());
 	if(body[key].is_number_integer())
@@ -87,327 +73,310 @@ inline std::int64_t require_int_field(json const &body, char const *key)
 		auto val = body[key].get<std::int64_t>();
 		return cli::parse_int(std::to_string(val));
 	}
-	throw BusinessError{std::format("invalid integer field: {}", key)};
+	throw BusinessError{std::format("invalid integer field '{}'", key)};
 }
 
-inline void send_json(httplib::Response &res, int status, json const &payload)
+inline Money require_money_field(json const &body, char const *key)
+{
+	if(!body.contains(key))
+		throw BusinessError{std::format("missing field '{}'", key)};
+	if(body[key].is_string())
+		return cli::parse_money(body[key].get<std::string>());
+	throw BusinessError{std::format("field '{}' must be a decimal string", key)};
+}
+
+inline void respond_json(httplib::Response &res, int status, json const &payload)
 {
 	res.status = status;
 	res.set_content(payload.dump(), "application/json; charset=utf-8");
 }
 
-template <class Fn>
-inline void handle(httplib::Response &res, std::mutex &mtx, Fn &&fn)
-{
-	try
-	{
-		std::lock_guard lock(mtx);
-		json data = fn();
-		data["ok"] = true;
-		send_json(res, 200, data);
-	}
-	catch(BusinessError const &err)
-	{
-		send_json(res, 400, {{"ok", false}, {"error", err.what()}});
-	}
-	catch(json::exception const &err)
-	{
-		send_json(res, 400, {{"ok", false}, {"error", std::string("invalid JSON: ") + err.what()}});
-	}
-	catch(std::exception const &err)
-	{
-		send_json(res, 500, {{"ok", false}, {"error", err.what()}});
-	}
-}
-} // namespace detail
-
 inline void register_routes(httplib::Server &svr, Executor &exec, std::mutex &mtx)
 {
-	// Session state
-	svr.Get("/api/session",
-			[&](httplib::Request const &, httplib::Response &res)
+	auto guarded = [&mtx](std::function<json(httplib::Request const &)> handler)
+	{
+		return [&mtx, handler = std::move(handler)](httplib::Request const &req,
+													httplib::Response &res)
+		{
+			try
 			{
-				detail::handle(res, mtx, [&]() -> json { return {{"session", session_to_json(exec)}}; });
-			});
+				std::lock_guard<std::mutex> lock(mtx);
+				respond_json(res, 200, handler(req));
+			}
+			catch(BusinessError const &err)
+			{
+				respond_json(res, 400, json{{"ok", false}, {"error", err.what()}});
+			}
+			catch(std::exception const &err)
+			{
+				respond_json(res, 500, json{{"ok", false}, {"error", err.what()}});
+			}
+		};
+	};
 
-	// su [UserID] ([Password])?
-	svr.Post("/api/session/su",
-			 [&](httplib::Request const &req, httplib::Response &res)
-			 {
-				 detail::handle(res, mtx,
-								[&]() -> json
-								{
-									auto body = json::parse(req.body);
-									auto uid = cli::parse_userid(detail::require_string(body, "userid"));
-									std::optional<Password> pw;
-									if(auto raw = detail::optional_nonempty_string(body, "password"))
-										pw = cli::parse_password(*raw);
-									exec.su(uid, pw);
-									return {{"session", session_to_json(exec)}};
-								});
-			 });
+	// Session
+	svr.Get("/api/session", guarded([&exec](httplib::Request const &)
+									{ return session_to_json(exec); }));
 
-	// logout
-	svr.Post("/api/session/logout",
-			 [&](httplib::Request const &, httplib::Response &res)
-			 {
-				 detail::handle(res, mtx,
-								[&]() -> json
-								{
-									exec.logout();
-									return {{"session", session_to_json(exec)}};
-								});
-			 });
+	svr.Post("/api/session/su", guarded([&exec](httplib::Request const &req)
+										{
+											auto body = parse_json_body(req);
+											auto uid = cli::parse_userid(require_string(body, "userid"));
+											std::optional<Password> pw;
+											if(auto pw_str = optional_nonempty_string(body, "password"))
+												pw = cli::parse_password(*pw_str);
+											exec.su(uid, pw);
+											return session_to_json(exec);
+										}));
 
-	// Clear entire login stack (equivalent to ending a CLI session)
-	svr.Post("/api/session/clear",
-			 [&](httplib::Request const &, httplib::Response &res)
-			 {
-				 detail::handle(res, mtx,
-								[&]() -> json
-								{
-									exec.session.clear();
-									return {{"session", session_to_json(exec)}};
-								});
-			 });
+	svr.Post("/api/session/logout", guarded([&exec](httplib::Request const &)
+											{
+												exec.logout();
+												return session_to_json(exec);
+											}));
 
-	// register [UserID] [Password] [Username]
+	// Accounts
 	svr.Post("/api/accounts/register",
-			 [&](httplib::Request const &req, httplib::Response &res)
-			 {
-				 detail::handle(res, mtx,
-								[&]() -> json
-								{
-									auto body = json::parse(req.body);
-									auto uid = cli::parse_userid(detail::require_string(body, "userid"));
-									auto pw = cli::parse_password(detail::require_string(body, "password"));
-									auto raw_name = detail::require_string(body, "username");
-									detail::ensure_printable_ascii(raw_name, false);
-									auto uname = cli::parse_username(raw_name);
-									exec.register_user(uid, pw, uname);
-									return {{"session", session_to_json(exec)}};
-								});
-			 });
+			 guarded([&exec](httplib::Request const &req)
+					 {
+						 auto body = parse_json_body(req);
+						 auto uid = cli::parse_userid(require_string(body, "userid"));
+						 auto pw = cli::parse_password(require_string(body, "password"));
+						 auto name = cli::parse_username(require_string(body, "username"));
+						 exec.register_user(uid, pw, name);
+						 return json{{"ok", true}};
+					 }));
 
-	// passwd [UserID] ([CurrentPassword])? [NewPassword]
 	svr.Put("/api/accounts/passwd",
-			[&](httplib::Request const &req, httplib::Response &res)
-			{
-				detail::handle(res, mtx,
-							   [&]() -> json
-							   {
-								   auto body = json::parse(req.body);
-								   auto uid = cli::parse_userid(detail::require_string(body, "userid"));
-								   std::optional<Password> cur;
-								   if(auto raw = detail::optional_nonempty_string(body, "current_password"))
-									   cur = cli::parse_password(*raw);
-								   auto next = cli::parse_password(detail::require_string(body, "new_password"));
-								   exec.passwd(uid, cur, next);
-								   return {{"session", session_to_json(exec)}};
-							   });
-			});
+			guarded([&exec](httplib::Request const &req)
+					{
+						auto body = parse_json_body(req);
+						auto uid = cli::parse_userid(require_string(body, "userid"));
+						std::optional<Password> cur;
+						if(auto cur_str = optional_nonempty_string(body, "current_password"))
+							cur = cli::parse_password(*cur_str);
+						auto next = cli::parse_password(require_string(body, "new_password"));
+						exec.passwd(uid, cur, next);
+						return json{{"ok", true}};
+					}));
 
-	// useradd [UserID] [Password] [Privilege] [Username]
 	svr.Post("/api/accounts",
-			 [&](httplib::Request const &req, httplib::Response &res)
-			 {
-				 detail::handle(res, mtx,
-								[&]() -> json
-								{
-									auto body = json::parse(req.body);
-									auto uid = cli::parse_userid(detail::require_string(body, "userid"));
-									auto pw = cli::parse_password(detail::require_string(body, "password"));
-									std::string priv_str;
-									if(body.contains("privilege") && body["privilege"].is_number_integer())
-										priv_str = std::to_string(body["privilege"].get<int>());
-									else
-										priv_str = detail::require_string(body, "privilege");
-									auto priv = cli::parse_privilege(priv_str);
-									auto raw_name = detail::require_string(body, "username");
-									detail::ensure_printable_ascii(raw_name, false);
-									auto uname = cli::parse_username(raw_name);
-									exec.useradd(uid, pw, priv, uname);
-									return {{"session", session_to_json(exec)}};
-								});
-			 });
+			 guarded([&exec](httplib::Request const &req)
+					 {
+						 auto body = parse_json_body(req);
+						 auto uid = cli::parse_userid(require_string(body, "userid"));
+						 auto pw = cli::parse_password(require_string(body, "password"));
+						 std::string priv_str;
+						 if(body.contains("privilege") && body["privilege"].is_number_integer())
+							 priv_str = std::to_string(body["privilege"].get<int>());
+						 else
+							 priv_str = require_string(body, "privilege");
+						 auto priv = cli::parse_privilege(priv_str);
+						 auto name = cli::parse_username(require_string(body, "username"));
+						 exec.useradd(uid, pw, priv, name);
+						 return json{{"ok", true}};
+					 }));
 
-	// delete [UserID]
 	svr.Delete(R"(/api/accounts/([^/]+))",
-			   [&](httplib::Request const &req, httplib::Response &res)
-			   {
-				   detail::handle(res, mtx,
-								  [&]() -> json
-								  {
-									  auto uid = cli::parse_userid(req.matches[1].str());
-									  exec.delete_user(uid);
-									  return {{"session", session_to_json(exec)}};
-								  });
-			   });
+			   guarded([&exec](httplib::Request const &req)
+					   {
+						   auto uid = cli::parse_userid(req.matches[1].str());
+						   exec.delete_user(uid);
+						   return json{{"ok", true}};
+					   }));
 
-	// show (-ISBN=... | -name="..." | -author="..." | -keyword="...")?
+	// Books
 	svr.Get("/api/books",
-			[&](httplib::Request const &req, httplib::Response &res)
-			{
-				detail::handle(res, mtx,
-							   [&]() -> json
-							   {
-								   std::string field = req.has_param("field") ? req.get_param_value("field") : "all";
-								   std::string value = req.has_param("value") ? req.get_param_value("value") : "";
+			guarded([&exec](httplib::Request const &req)
+					{
+						std::string field = req.has_param("field") ? req.get_param_value("field") : "all";
+						std::string value = req.has_param("value") ? req.get_param_value("value") : "";
 
-								   Executor::BookFilter filter{.type = Executor::BookFilter::Field::All, .value = {}};
-								   if(field == "all" || field.empty())
-								   {
-									   filter.type = Executor::BookFilter::Field::All;
-								   }
-								   else if(field == "isbn")
-								   {
-									   detail::ensure_printable_ascii(value, false);
-									   (void)cli::parse_isbn(value);
-									   filter = {.type = Executor::BookFilter::Field::Isbn, .value = value};
-								   }
-								   else if(field == "name")
-								   {
-									   (void)detail::parse_book_text<BookName>(value, true);
-									   filter = {.type = Executor::BookFilter::Field::Name, .value = value};
-								   }
-								   else if(field == "author")
-								   {
-									   (void)detail::parse_book_text<Author>(value, true);
-									   filter = {.type = Executor::BookFilter::Field::Author, .value = value};
-								   }
-								   else if(field == "keyword")
-								   {
-									   (void)detail::parse_book_text<Keyword>(value, true);
-									   if(value.find('|') != std::string::npos)
-										   throw BusinessError{"multiple keywords in book filter"};
-									   filter = {.type = Executor::BookFilter::Field::Keyword, .value = value};
-								   }
-								   else
-								   {
-									   throw BusinessError{std::format("unsupported book filter: {}", field)};
-								   }
+						Executor::BookFilter filter{.type = Executor::BookFilter::Field::All,
+													.value = ""};
+						if(field == "all" || field.empty())
+						{
+							filter.type = Executor::BookFilter::Field::All;
+						}
+						else if(field == "isbn")
+						{
+							(void)cli::parse_isbn(value);
+							filter = {.type = Executor::BookFilter::Field::Isbn, .value = value};
+						}
+						else if(field == "name")
+						{
+							(void)parse_book_name_raw(value);
+							filter = {.type = Executor::BookFilter::Field::Name, .value = value};
+						}
+						else if(field == "author")
+						{
+							(void)parse_author_raw(value);
+							filter = {.type = Executor::BookFilter::Field::Author, .value = value};
+						}
+						else if(field == "keyword")
+						{
+							validate_ascii_text(value, Keyword::capacity, true, "keyword");
+							if(value.find('|') != std::string::npos)
+								throw BusinessError{"multiple keywords not allowed in filter"};
+							filter = {.type = Executor::BookFilter::Field::Keyword, .value = value};
+						}
+						else
+						{
+							throw BusinessError{std::format("unsupported filter field: {}", field)};
+						}
 
-								   auto books = exec.show_books(filter);
-								   json arr = json::array();
-								   for(auto const &b : books)
-									   arr.push_back(book_to_json(b));
-								   return {{"books", std::move(arr)}};
-							   });
-			});
+						auto books = exec.show_books(filter);
+						json arr = json::array();
+						for(auto const &b : books)
+							arr.push_back(book_to_json(b));
+						return json{{"ok", true}, {"books", std::move(arr)}};
+					}));
 
-	// buy [ISBN] [Quantity]
 	svr.Post("/api/books/buy",
-			 [&](httplib::Request const &req, httplib::Response &res)
-			 {
-				 detail::handle(res, mtx,
-								[&]() -> json
-								{
-									auto body = json::parse(req.body);
-									auto raw_isbn = detail::require_string(body, "isbn");
-									detail::ensure_printable_ascii(raw_isbn, false);
-									auto isbn = cli::parse_isbn(raw_isbn);
-									auto qty = detail::require_int_field(body, "quantity");
-									Money total = exec.buy(isbn, qty);
-									return {
-										{"total", money_to_json(total)},
-										{"session", session_to_json(exec)},
-									};
-								});
-			 });
+			 guarded([&exec](httplib::Request const &req)
+					 {
+						 auto body = parse_json_body(req);
+						 auto isbn = cli::parse_isbn(require_string(body, "isbn"));
+						 auto qty = require_int_field(body, "quantity");
+						 Money total = exec.buy(isbn, qty);
+						 return json{
+							 {"ok", true},
+							 {"total", format_money(total)},
+							 {"total_cents", total.cents},
+						 };
+					 }));
 
-	// select [ISBN]
 	svr.Post("/api/books/select",
-			 [&](httplib::Request const &req, httplib::Response &res)
-			 {
-				 detail::handle(res, mtx,
-								[&]() -> json
-								{
-									auto body = json::parse(req.body);
-									auto raw_isbn = detail::require_string(body, "isbn");
-									detail::ensure_printable_ascii(raw_isbn, false);
-									auto isbn = cli::parse_isbn(raw_isbn);
-									exec.select(isbn);
-									return {{"session", session_to_json(exec)}};
-								});
-			 });
+			 guarded([&exec](httplib::Request const &req)
+					 {
+						 auto body = parse_json_body(req);
+						 auto isbn = cli::parse_isbn(require_string(body, "isbn"));
+						 exec.select(isbn);
+						 return session_to_json(exec);
+					 }));
 
-	// modify (-ISBN=... | -name="..." | -author="..." | -keyword="..." | -price=...)+
 	svr.Patch("/api/books/selected",
-			  [&](httplib::Request const &req, httplib::Response &res)
-			  {
-				  detail::handle(res, mtx,
-								 [&]() -> json
-								 {
-									 auto body = json::parse(req.body);
-									 Executor::BookPatch patch;
-									 if(auto v = detail::optional_nonempty_string(body, "isbn"))
-									 {
-										 detail::ensure_printable_ascii(*v, false);
-										 patch.isbn = cli::parse_isbn(*v);
-									 }
-									 if(auto v = detail::optional_nonempty_string(body, "name"))
-										 patch.name = detail::parse_book_text<BookName>(*v, true);
-									 if(auto v = detail::optional_nonempty_string(body, "author"))
-										 patch.author = detail::parse_book_text<Author>(*v, true);
-									 if(auto v = detail::optional_nonempty_string(body, "keyword"))
-										 patch.keyword = detail::parse_book_keyword(*v);
-									 if(auto v = detail::optional_nonempty_string(body, "price"))
-										 patch.price = cli::parse_money(*v);
+			  guarded([&exec](httplib::Request const &req)
+					  {
+						  auto body = parse_json_body(req);
+						  Executor::BookPatch patch{};
+						  if(body.contains("isbn") && !body["isbn"].is_null())
+						  {
+							  if(!body["isbn"].is_string())
+								  throw BusinessError{"isbn must be a string"};
+							  patch.isbn = cli::parse_isbn(body["isbn"].get<std::string>());
+						  }
+						  if(body.contains("name") && !body["name"].is_null())
+						  {
+							  if(!body["name"].is_string())
+								  throw BusinessError{"name must be a string"};
+							  patch.name = parse_book_name_raw(body["name"].get<std::string>());
+						  }
+						  if(body.contains("author") && !body["author"].is_null())
+						  {
+							  if(!body["author"].is_string())
+								  throw BusinessError{"author must be a string"};
+							  patch.author = parse_author_raw(body["author"].get<std::string>());
+						  }
+						  if(body.contains("keyword") && !body["keyword"].is_null())
+						  {
+							  if(!body["keyword"].is_string())
+								  throw BusinessError{"keyword must be a string"};
+							  patch.keyword = parse_keyword_raw(body["keyword"].get<std::string>());
+						  }
+						  if(body.contains("price") && !body["price"].is_null())
+						  {
+							  patch.price = require_money_field(body, "price");
+						  }
+						  exec.modify(patch);
+						  return session_to_json(exec);
+					  }));
 
-									 exec.modify(patch);
-									 return {{"session", session_to_json(exec)}};
-								 });
-			  });
-
-	// import [Quantity] [TotalCost]
 	svr.Post("/api/books/import",
-			 [&](httplib::Request const &req, httplib::Response &res)
-			 {
-				 detail::handle(res, mtx,
-								[&]() -> json
-								{
-									auto body = json::parse(req.body);
-									auto qty = detail::require_int_field(body, "quantity");
-									auto cost = cli::parse_money(detail::require_string(body, "total_cost"));
-									exec.import_book(qty, cost);
-									return {{"session", session_to_json(exec)}};
-								});
-			 });
+			 guarded([&exec](httplib::Request const &req)
+					 {
+						 auto body = parse_json_body(req);
+						 auto qty = require_int_field(body, "quantity");
+						 auto cost = require_money_field(body, "total_cost");
+						 exec.import_book(qty, cost);
+						 return session_to_json(exec);
+					 }));
 
-	// show finance ([Count])?
+	// Finance & Logs
 	svr.Get("/api/finance",
-			[&](httplib::Request const &req, httplib::Response &res)
-			{
-				detail::handle(res, mtx,
-							   [&]() -> json
-							   {
-								   std::optional<std::size_t> count;
-								   if(req.has_param("count"))
-								   {
-									   auto raw = req.get_param_value("count");
-									   if(!raw.empty())
-										   count = static_cast<std::size_t>(cli::parse_int(raw));
-								   }
-								   auto summary = exec.show_finance(count);
-								   if(!summary)
-									   return {{"empty", true}, {"summary", nullptr}};
-								   return {{"empty", false}, {"summary", finance_to_json(*summary)}};
-							   });
-			});
+			guarded([&exec](httplib::Request const &req)
+					{
+						std::optional<std::size_t> count;
+						if(req.has_param("count"))
+						{
+							auto raw = req.get_param_value("count");
+							if(!raw.empty())
+								count = static_cast<std::size_t>(cli::parse_int(raw));
+						}
+						auto res = exec.show_finance(count);
+						if(!res.has_value())
+						{
+							return json{
+								{"ok", true},
+								{"empty", true},
+								{"income", nullptr},
+								{"expense", nullptr},
+							};
+						}
+						return json{
+							{"ok", true},
+							{"empty", false},
+							{"income", format_money(res->income)},
+							{"income_cents", res->income.cents},
+							{"expense", format_money(res->expense)},
+							{"expense_cents", res->expense.cents},
+						};
+					}));
 
-	// log / report finance / report employee (raw structured Event stream)
 	svr.Get("/api/logs",
-			[&](httplib::Request const &, httplib::Response &res)
-			{
-				detail::handle(res, mtx,
-							   [&]() -> json
-							   {
-								   auto events = exec.get_log();
-								   json arr = json::array();
-								   for(auto const &ev : events)
-									   arr.push_back(event_to_json(ev, exec));
-								   return {{"events", std::move(arr)}};
-							   });
-			});
+			guarded([&exec](httplib::Request const &)
+					{
+						auto events = exec.get_log();
+						auto &books = exec.pm.get<BookBodyProjection>();
+						json arr = json::array();
+						json books_by_id = json::object();
+
+						for(auto const &ev : events)
+						{
+							arr.push_back(event_to_json(ev));
+							auto record_book_ref = [&books, &books_by_id](ObjectID bid)
+							{
+								auto key = std::to_string(bid);
+								if(books_by_id.contains(key))
+									return;
+								try
+								{
+									books_by_id[key] = book_to_json(books.at(bid));
+								}
+								catch(...)
+								{
+								}
+							};
+							std::visit(
+								[&](auto const &payload)
+								{
+									using T = std::decay_t<decltype(payload)>;
+									if constexpr(std::is_same_v<T, Event::BookCreate> ||
+												 std::is_same_v<T, Event::BookModify> ||
+												 std::is_same_v<T, Event::BookStock>)
+									{
+										record_book_ref(payload.book_id);
+									}
+								},
+								ev.payload);
+						}
+
+						return json{
+							{"ok", true},
+							{"events", std::move(arr)},
+							{"books_by_id", std::move(books_by_id)},
+						};
+					}));
 }
+
 } // namespace reverSilly::Bookstore::web
