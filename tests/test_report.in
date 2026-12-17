@@ -1,43 +1,29 @@
 su root sjtu
-useradd worker worker_password 3 King-Bailey
+useradd staff1 staff_pw1 3 Alice
+useradd staff2 staff_pw2 3 Bob
+passwd staff2 staff_pw2 staff_pw2_new
+delete staff2
 logout
-su worker worker_password
-select 9787559609303
-modify -ISBN=9787559609304
-modify -name="DavisandSons"
-modify -name="Thompson-Patrick"
-select 9787559609304
-modify -keyword="Stephens-Moore|WilkinsLLC" -price=50 -author="Weaver-Moreno"
-modify -price=49.8
-select 9787544287722
-modify -name="McclainLLC" -keyword="RogersGroup|OconnorandSons" -author="Atkins-Summers" -price=45.00
+register cust1 cust_pw1 Charlie
+su staff1 staff_pw1
+select 978-0-262-03384-8
+modify -ISBN=978-0-262-04630-5
+modify -name="Intro-to-Algorithms" -author="CLRS" -keyword="Algorithm|CS|Textbook" -price=89.50
+import 10 500.00
+select 978-0-13-110362-7
+modify -name="The-C-Programming-Language" -author="K&R" -keyword="C|CS|Classic" -price=45.00
+import 20 600.00
+modify -price=42.00
 logout
-register user user_password Griffin,RamirezandRobinson
-su user user_password
-show -ISBN=9787559609303
-show -ISBN=9787559609304
-show -name="Day-Cummings"
-show -name="Thompson-Patrick"
-show -author="Weaver-Moreno"
-buy 9787559609303 1
-buy 9787559609304 3
-logout
-su worker worker_password
-select 9787559410443
-modify -name="FoxInc" -keyword="RogersGroup|Irwin-Atkinson" -author="Anderson-Yang" -price=38
-import 5 50
-select 9787559609304
-import 10 100
-select 9787544287722
-import 15 150
-show -name="Rodriguez,BakerandMartinez"
-show -name="Thompson-Patrick"
-show -keyword="RogersGroup"
-show
+su cust1 cust_pw1
+show -keyword="CS"
+buy 978-0-262-04630-5 6
+buy 978-0-13-110362-7 15
 logout
 su root sjtu
-log
+show finance
 report finance
 report employee
+log
 logout
 exit
